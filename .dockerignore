@@ -1,0 +1,16 @@
+.git
+.github
+.venv
+.env
+.env.*
+.aws
+.kube
+*.pem
+*.key
+**/__pycache__
+.pytest_cache
+.ruff_cache
+tests
+dist
+build
+.vscode
