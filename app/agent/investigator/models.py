@@ -18,7 +18,7 @@ class Evidence(StrictModel):
     arguments: dict[str, Any]
     data: dict[str, Any] | None = None
     error: str | None = None
-    source: Literal["mock"] = "mock"
+    source: str = None
 
 
 class Diagnosis(StrictModel):

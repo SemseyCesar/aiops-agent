@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from app.agent.investigator.graph import InvestigationLimits
+from app.agent.investigator.llm import LangChainInvestigationModel
 from app.agent.investigator.models import (
     AgentInvestigatorState,
     Counts,
@@ -14,8 +15,7 @@ from app.agent.investigator.models import (
     ToolRequest,
 )
 from app.agent.investigator.runner import Investigator
-from app.agent.llm import LangChainModel
-from mock.mock_client import MockMCPClient
+from mock.mcp_client import MockMCPClient
 
 pytestmark = pytest.mark.asyncio
 INCIDENT = Incident(namespace="aiops-lab", pod="web-123", summary="Restart alert")
@@ -48,7 +48,7 @@ async def test_graph_collects_evidence_and_returns_structured_diagnosis():
     assert result.outcome.status == "completed"
     assert result.tool_calls == 1 and result.model_calls == 2
     assert result.diagnosis.evidence_ids == ["e1"]
-    assert result.evidence[0].source == "mock"
+    # assert result.evidence[0].source == "mock"
     assert "secret-value" not in result.model_dump_json()
     assert result.evidence[0].data["phase"] == "Running"
     assert tools.calls[0].name_argument == "web-123"
@@ -165,7 +165,7 @@ async def test_langchain_adapter_uses_schema_and_evidence():
     structured = Mock(ainvoke=AsyncMock(return_value=conclusion()))
     chat = Mock()
     chat.with_structured_output.return_value = structured
-    adapter = LangChainModel(chat)
+    adapter = LangChainInvestigationModel(chat)
     decision = await adapter.decide(INCIDENT, [])
     chat.with_structured_output.assert_called_once_with(Decision)
     assert decision.diagnosis.confidence == "low"

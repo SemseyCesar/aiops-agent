@@ -8,7 +8,7 @@ from typing import Any
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
-from app.agent.llm import InvestigationModel
+from .llm import InvestigationModel
 from app.core.logging import redact
 from app.mcp.tools import ToolInvoker
 

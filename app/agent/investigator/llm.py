@@ -6,15 +6,15 @@ from typing import Protocol
 from langchain.chat_models import init_chat_model
 from langchain_core.language_models import BaseChatModel
 
-from app.agent.investigator.models import Decision, Evidence, Incident
-from app.agent.prompts import SYSTEM_PROMPT
+from .models import Decision, Evidence, Incident
+from .prompts import SYSTEM_PROMPT
 
 
 class InvestigationModel(Protocol):
     async def decide(self, incident: Incident, evidence: list[Evidence]) -> Decision: ...
 
 
-class LangChainModel:
+class LangChainInvestigationModel:
     """Accept any installed LangChain chat provider supporting structured output."""
 
     def __init__(self, model: BaseChatModel):
@@ -31,10 +31,10 @@ class LangChainModel:
         return Decision.model_validate(response)
 
 
-def create_model(model_name: str) -> LangChainModel:
+def create_model(model_name: str) -> LangChainInvestigationModel:
     """Use provider:model syntax; install that provider's LangChain package separately.
 
     Provider credentials come from its standard environment variables. Retries are
     disabled so calls remain bounded by the investigator's operation timeout.
     """
-    return LangChainModel(init_chat_model(model_name, max_retries=0))
+    return LangChainInvestigationModel(init_chat_model(model_name, max_retries=0))

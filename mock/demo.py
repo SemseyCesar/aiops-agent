@@ -1,59 +1,29 @@
-"""Run a deterministic offline demonstration: python -m mock.demo."""
+"""Run local qwen3.5:4b inference with mocked Kubernetes tools.
 
-import argparse
+Run with: uv run python -m mock.ollama_demo
+"""
+
 import asyncio
 
-from app.agent.investigator.models import Decision, Diagnosis, Incident, ToolRequest
+from app.agent.investigator.llm import create_model
+from app.agent.investigator.models import (
+    Incident,
+    InvestigationLimits,
+)
 from app.agent.investigator.runner import Investigator
-from app.agent.llm import create_model
-from mock.mock_client import MockMCPClient
+from .mcp_client import mock_tools
+from .llms import MockModel, MODEL_NAME
 
 
-class DemoModel:
-    """Scripted demonstration model; performs no LLM inference."""
-
-    async def decide(self, incident, evidence):
-        if not evidence:
-            return Decision(
-                tool=ToolRequest(
-                    name="get_pod", namespace=incident.namespace, name_argument=incident.pod
-                )
-            )
-        return Decision(
-            diagnosis=Diagnosis(
-                probable_cause="Container repeatedly exits; application failure is a hypothesis",
-                confidence="low",
-                evidence_ids=["e1"],
-                uncertainty=["Logs and termination details are needed to establish the cause"],
-                recommendations=["Inspect container logs and recent configuration changes"],
-            )
-        )
-
-
-async def main(model_name: str | None = None):
-    tools = MockMCPClient(
-        {
-            "get_pod": {
-                "phase": "Running",
-                "containers": [
-                    {
-                        "name": "web",
-                        "ready": False,
-                        "restart_count": 7,
-                        "waiting_reason": "CrashLoopBackOff",
-                    }
-                ],
-            }
-        }
-    )
-    model = create_model(model_name) if model_name else DemoModel()
-    result = await Investigator(model, tools, {"aiops-lab"}).investigate(
-        Incident(namespace="aiops-lab", pod="web-123", summary="Repeated container restarts")
-    )
+async def main():
+    tools = mock_tools
+    model = create_model(MODEL_NAME) if MODEL_NAME else MockModel()
+    limits =  InvestigationLimits(timeout_seconds=300, operation_timeout_seconds=120)
+    incident = Incident(namespace="aiops-lab", pod="web-123", summary="Repeated container restarts")
+    result = await Investigator(model, tools, {"aiops-lab"}, limits).investigate(incident)
     print(result.model_dump_json(indent=2))
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", help="Optional provider:model identifier for a real LLM")
-    asyncio.run(main(parser.parse_args().model))
+    asyncio.run(main())
+

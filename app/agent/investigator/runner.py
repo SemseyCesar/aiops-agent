@@ -1,6 +1,6 @@
 import asyncio
 
-from app.agent.llm import InvestigationModel
+from .llm import InvestigationModel
 from app.mcp.tools import ToolInvoker
 
 from .graph import build_investigation_graph
