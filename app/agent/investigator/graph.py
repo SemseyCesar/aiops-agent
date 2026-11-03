@@ -8,10 +8,10 @@ from typing import Any
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
-from .llm import InvestigationModel
 from app.core.logging import redact
 from app.mcp.tools import ToolInvoker
 
+from .llm import InvestigationModel
 from .models import AgentInvestigatorState, Decision, Evidence, InvestigationLimits
 from .utils import stop
 

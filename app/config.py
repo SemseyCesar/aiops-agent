@@ -14,3 +14,5 @@ class Settings(BaseSettings):
     app_name: str = Field(default="aiops-agent", min_length=1)
     environment: Literal["local", "test", "production"] = "local"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "WARNING"
+    model_name: str | None = Field(default=None, min_length=1)
+    allowed_namespaces: set[str] = Field(default_factory=lambda: {"aiops-lab"})

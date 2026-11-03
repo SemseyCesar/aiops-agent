@@ -6,7 +6,9 @@ from typing import Protocol
 from langchain.chat_models import init_chat_model
 from langchain_core.language_models import BaseChatModel
 
-from .models import Decision, Evidence, Incident
+from app.models.incident import Incident
+
+from .models import Decision, Evidence
 from .prompts import SYSTEM_PROMPT
 
 

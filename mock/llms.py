@@ -1,6 +1,5 @@
 """Run a deterministic offline demonstration: python -m mock.demo."""
 
-from app.agent.investigator.llm import create_model
 from app.agent.investigator.models import (
     Decision,
     Diagnosis,
@@ -9,6 +8,7 @@ from app.agent.investigator.models import (
 
 # MODEL_NAME = "ollama:qwen3.5:4b"
 MODEL_NAME = "google_genai:gemini-3.5-flash-lite"
+
 
 class MockModel:
     """Scripted demonstration model; performs no LLM inference."""

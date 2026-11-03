@@ -10,11 +10,11 @@ from app.agent.investigator.models import (
     Counts,
     Decision,
     Diagnosis,
-    Incident,
     InvestigationOutcome,
     ToolRequest,
 )
 from app.agent.investigator.runner import Investigator
+from app.models.incident import Incident
 from mock.mcp_client import MockMCPClient
 
 pytestmark = pytest.mark.asyncio

@@ -1,13 +1,13 @@
 import asyncio
 
-from .llm import InvestigationModel
 from app.mcp.tools import ToolInvoker
+from app.models.incident import Incident
 
 from .graph import build_investigation_graph
+from .llm import InvestigationModel
 from .models import (
     AgentInvestigatorState,
     Diagnosis,
-    Incident,
     InvestigationLimits,
     InvestigationResult,
 )

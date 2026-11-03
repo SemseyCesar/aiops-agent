@@ -1,1 +1,33 @@
-"""TODO: Implement incident endpoints."""
+"""HTTP boundary for bounded incident investigations."""
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+
+from app.agent.investigator.models import InvestigationResult
+from app.agent.investigator.runner import Investigator
+from app.models.incident import Incident
+
+router = APIRouter(prefix="/incidents", tags=["incidents"])
+
+
+def get_investigator(request: Request) -> Investigator:
+    return request.app.state.investigator
+
+
+@router.post(
+    "",
+    response_model=InvestigationResult,
+    responses={403: {"description": "Incident namespace is not allowed"}},
+)
+async def investigate_incident(
+    incident: Incident,
+    investigator: Annotated[Investigator, Depends(get_investigator)],
+) -> InvestigationResult:
+    """Wait for an investigation and return its diagnosis, evidence, and outcome."""
+    if incident.namespace not in investigator.allowed_namespaces:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Incident namespace is not allowed",
+        )
+    return await investigator.investigate(incident)

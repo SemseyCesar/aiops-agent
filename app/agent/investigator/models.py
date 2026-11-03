@@ -4,12 +4,7 @@ from pydantic import Field, model_validator
 
 from app.mcp.models import ToolRequest
 from app.models.base import StrictModel
-
-
-class Incident(StrictModel):
-    namespace: str = Field(pattern=r"^[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?$")
-    pod: str = Field(min_length=1, max_length=253, pattern=r"^[a-z0-9][a-z0-9.-]*$")
-    summary: str = Field(min_length=1, max_length=4000)
+from app.models.incident import Incident
 
 
 class Evidence(StrictModel):
