@@ -4,6 +4,10 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
+from app.agent.investigator.errors import (
+    InvestigationTimedOut,
+    NamespaceNotAllowed,
+)
 from app.agent.investigator.models import InvestigationResult
 from app.agent.investigator.runner import Investigator
 from app.models.incident import Incident
@@ -18,7 +22,6 @@ def get_investigator(request: Request) -> Investigator:
 @router.post(
     "",
     response_model=InvestigationResult,
-    responses={403: {"description": "Incident namespace is not allowed"}},
 )
 async def investigate_incident(
     incident: Incident,
@@ -30,4 +33,9 @@ async def investigate_incident(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Incident namespace is not allowed",
         )
-    return await investigator.investigate(incident)
+    try:
+        return await investigator.investigate(incident)
+    except NamespaceNotAllowed as error:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(error)) from error
+    except InvestigationTimedOut as error:
+        raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT) from error

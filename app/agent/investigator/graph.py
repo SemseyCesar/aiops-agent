@@ -3,15 +3,17 @@
 import json
 import logging
 
+from langchain.chat_models import init_chat_model
 from langchain.mcp import MCPAdapter
 from langchain_core.tools import BaseTool
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode
-from langchain.chat_models import init_chat_model
+from pydantic import ValidationError
 
-from .models import Diagnosis, InvestigationLimits, AgentInvestigatorState
-from .prompts import SYSTEM_PROMPT, DIAGNOSE_SYSTEM_PROMPT
+from .errors import InvalidAgentOutput
+from .models import AgentInvestigatorState, Diagnosis
+from .prompts import DIAGNOSE_SYSTEM_PROMPT, SYSTEM_PROMPT
 
 logger = logging.getLogger(__name__)
 
@@ -35,8 +37,7 @@ def normalize_tool_content(content) -> dict:
 async def build_investigation_graph(
     model_name: str,
     mcp_server_url: str,
-    allowed_namespaces: set[str],
-    limits: InvestigationLimits,
+    max_model_calls: int = 5,
 ) -> CompiledStateGraph:
 
 
@@ -58,18 +59,21 @@ async def build_investigation_graph(
                 *state["messages"],
             ]
         )
+        if getattr(response, "invalid_tool_calls", []):
+            raise InvalidAgentOutput()
+        state["counts"]["model"] += 1
         return {"messages": [response]}
 
     async def diagnose(state: AgentInvestigatorState):
         investigation_history = [
-                            {
-                                "role": message.type,
-                                "content": message.content,
-                                "tool_calls": getattr(message, "tool_calls", []),
-                                "tool_call_id": getattr(message, "tool_call_id", None),
-                            }
-                            for message in state["messages"]
-                        ]
+            {
+                "role": message.type,
+                "content": message.content,
+                "tool_calls": getattr(message, "tool_calls", []),
+                "tool_call_id": getattr(message, "tool_call_id", None),
+            }
+            for message in state["messages"]
+        ]
         result = await diagnostician.ainvoke(
             [
                 (
@@ -84,26 +88,32 @@ async def build_investigation_graph(
                 ),
             ]
         )
-        if result["parsing_error"] is not None or result["parsed"] is None:
-            raw = result["raw"]
+        if not isinstance(result, dict):
+            raise InvalidAgentOutput()
+        if result.get("parsing_error") is not None or result.get("parsed") is None:
+            raw = result.get("raw")
             logger.warning(
                 "Diagnosis output could not be parsed (content_length=%d, tool_calls=%d, "
                 "finish_reason=%s)",
-                len(raw.content),
-                len(getattr(raw, "tool_calls", [])),
-                raw.response_metadata.get("done_reason")
-                or raw.response_metadata.get("finish_reason"),
+                len(getattr(raw, "content", "") or ""),
+                len(getattr(raw, "tool_calls", []) or []),
+                (getattr(raw, "response_metadata", {}) or {}).get("done_reason")
+                or (getattr(raw, "response_metadata", {}) or {}).get("finish_reason"),
             )
-            raise ValueError("Diagnosis model returned empty or invalid structured output")
-        return {"diagnosis": result["parsed"]}
+            raise InvalidAgentOutput()
+        try:
+            diagnosis = Diagnosis.model_validate(result["parsed"])
+        except ValidationError as error:
+            raise InvalidAgentOutput() from error
+        state["counts"]["model"] += 1
+        return {"diagnosis": diagnosis}
     
     def should_continue(state: AgentInvestigatorState):
         messages = state["messages"]
         last_message = messages[-1]
-        if not last_message.tool_calls or state["counts"]["tool"] > limits.max_tool_calls:
+        if not last_message.tool_calls or state["counts"]["model"] + 1 >= max_model_calls:
             return "diagnose"
         else:
-            state["counts"]["tool"] += 1
             return "tools"
         
     graph = StateGraph(AgentInvestigatorState)

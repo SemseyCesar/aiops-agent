@@ -239,9 +239,23 @@ OUTPUT FIELDS
   or competing explanation remains unresolved.
   "low": evidence is sparse, conflicting, or mainly circumstantial.
   Never increase confidence merely because investigation has ended.
-- evidence_ids:
-  Include only IDs present in the collected evidence that directly
-  support probable_cause and have non-null data and no error.
+- evidence:
+  Translate the tool calls and their results into concise, human-readable
+  evidence entries. Include only findings used to support probable_cause,
+  not a transcript of every tool call.
+  For each entry provide:
+  - tool_call_id: copy the exact id from collected_evidence. Only reference
+    executed calls with non-null data and no error.
+  - action: explain what the tool checked, using its name and arguments.
+    Mention the target resource and namespace when available.
+  - finding: summarize the relevant facts actually returned by that call.
+    Do not infer observations from the tool name, arguments, or previous
+    assistant messages. Preserve significant values and error messages.
+  - relevance: explain how this finding supports the probable cause,
+    distinguishing observed facts from causal interpretation.
+  Do not copy full raw outputs or expose credentials or secret values.
+  Failed calls and calls without results cannot support the cause; describe
+  their diagnostic limitations in uncertainty instead.
   Return an empty list if no valid evidence supports a cause.
 - uncertainty:
   Include at least one concrete limitation, unresolved alternative,
