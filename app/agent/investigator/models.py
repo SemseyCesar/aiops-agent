@@ -1,8 +1,7 @@
 from typing import Any, Literal, TypedDict
 
-from pydantic import Field, model_validator
+from pydantic import Field
 
-from app.mcp.models import ToolRequest
 from app.models.base import StrictModel
 from app.models.incident import Incident
 from langgraph.graph import MessagesState

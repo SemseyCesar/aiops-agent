@@ -1,1 +1,0 @@
-"""Future MCP transport adapters."""
