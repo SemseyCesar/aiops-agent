@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115,<1",
-    "langchain>=1,<2",
+    "langchain[mcp]>=1,<2",
     "langchain-anthropic>=1,<2",
     "langchain-google-genai>=4.4.2",
     "langchain-ollama>=1,<2",

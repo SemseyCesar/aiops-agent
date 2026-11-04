@@ -1,11 +1,11 @@
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict
 
 from pydantic import Field, model_validator
 
 from app.mcp.models import ToolRequest
 from app.models.base import StrictModel
 from app.models.incident import Incident
-
+from langgraph.graph import MessagesState
 
 class Evidence(StrictModel):
     id: str
@@ -22,17 +22,6 @@ class Diagnosis(StrictModel):
     evidence_ids: list[str] = Field(max_length=20)
     uncertainty: list[str] = Field(min_length=1, max_length=20)
     recommendations: list[str] = Field(default_factory=list, max_length=20)
-
-
-class Decision(StrictModel):
-    tool: ToolRequest | None = None
-    diagnosis: Diagnosis | None = None
-
-    @model_validator(mode="after")
-    def exactly_one_action(self):
-        if (self.tool is None) == (self.diagnosis is None):
-            raise ValueError("Provide exactly one tool request or diagnosis")
-        return self
 
 
 class InvestigationOutcome(StrictModel):
@@ -57,19 +46,15 @@ class InvestigationLimits(StrictModel):
     max_evidence_bytes: int = Field(default=16000, ge=100, le=100000)
 
 
-class Counts(StrictModel):
-    tool: int = Field(default=0, ge=0)
-    model: int = Field(default=0, ge=0)
+class Counts(TypedDict):
+    tool: int
+    model: int
 
-
-class AgentInvestigatorState(StrictModel):
+class AgentInvestigatorState(MessagesState):
     incident: Incident
-    evidence: list[Evidence] = Field(default_factory=list)
-    decision: Decision | None = Field(default=None)
-    done: bool = Field(default=False)
-    counts: Counts = Field(default_factory=Counts)
-    outcome: InvestigationOutcome = Field(
-        default_factory=lambda: InvestigationOutcome(status="completed")
-    )
-    diagnosis: Diagnosis | None = Field(default=None)
-    seen: set[str] = Field(default_factory=set)
+    evidence: list[Evidence]
+    diagnosis: Diagnosis | None 
+    done: bool
+    counts: Counts
+    outcome: InvestigationOutcome
+    seen: set[str]

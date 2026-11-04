@@ -1,131 +1,129 @@
-"""Bounded investigation graph with explicit state and externally supplied dependencies."""
+"""Tool-calling investigation graph with accumulated evidence."""
 
-import asyncio
 import json
-import re
-from typing import Any
+import logging
 
+from langchain.mcp import MCPAdapter
+from langchain_core.tools import BaseTool
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.prebuilt import ToolNode
+from langchain.chat_models import init_chat_model
 
-from app.core.logging import redact
-from app.mcp.tools import ToolInvoker
+from .models import Diagnosis, InvestigationLimits, AgentInvestigatorState
+from .prompts import SYSTEM_PROMPT, DIAGNOSE_SYSTEM_PROMPT
 
-from .llm import InvestigationModel
-from .models import AgentInvestigatorState, Decision, Evidence, InvestigationLimits
-from .utils import stop
+logger = logging.getLogger(__name__)
+
+async def get_tools(mcp_server_url) -> list[BaseTool]:
+    async with MCPAdapter(mcp_server_url) as adapter:
+        return await adapter.list_tools()
+    
+def normalize_tool_content(content) -> dict:
+    """Preserve any tool output using Evidence.data's dict format."""
+    if isinstance(content, str):
+        try:
+            content = json.loads(content)
+        except json.JSONDecodeError:
+            pass
+
+    if isinstance(content, dict):
+        return content
+    return {"output": content}
 
 
-def sanitize_evidence(value: Any) -> Any:
-    """Redact structured credentials without changing JSON syntax."""
-    if isinstance(value, dict):
-        return {
-            key: "[REDACTED]"
-            if re.search(r"(?i)password|passwd|token|secret|authorization|api[_-]?key", key)
-            else sanitize_evidence(item)
-            for key, item in value.items()
-        }
-    if isinstance(value, list):
-        return [sanitize_evidence(item) for item in value]
-    return redact(value) if isinstance(value, str) else value
-
-
-def build_investigation_graph(
-    model: InvestigationModel,
-    tools: ToolInvoker,
+async def build_investigation_graph(
+    model_name: str,
+    mcp_server_url: str,
     allowed_namespaces: set[str],
     limits: InvestigationLimits,
 ) -> CompiledStateGraph:
-    """Build independently of Investigator; configuration stays outside graph state.
 
-    Nodes return updates and never mutate their input state. The wrapper below adds
-    the overall wall-clock deadline and conversion to the public response model.
-    """
-    namespaces = frozenset(allowed_namespaces)
-    limits = limits.model_copy(deep=True)
 
-    async def prepare(state: AgentInvestigatorState):
-        if state.incident.namespace not in namespaces:
-            return stop("failed", "Incident namespace is not allowed")
-        if state.counts.model >= limits.max_model_calls:
-            return stop("limited", "Model call budget exhausted")
-        return {"counts": state.counts.model_copy(update={"model": state.counts.model + 1})}
+    tools = await get_tools(mcp_server_url)
+    investigator = init_chat_model(model_name).bind_tools(tools)
+    diagnosis_options = {"temperature": 0}
+    if model_name.startswith("ollama:"):
+        diagnosis_options["reasoning"] = False
+    diagnosis_model = init_chat_model(model_name, **diagnosis_options)
+    diagnostician = diagnosis_model.with_structured_output(Diagnosis, include_raw=True)
+    tool_node = ToolNode(tools, handle_tool_errors=True)
 
-    async def decide(state: AgentInvestigatorState):
-        try:
-            async with asyncio.timeout(limits.operation_timeout_seconds):
-                decision = Decision.model_validate(
-                    await model.decide(
-                        state.incident.model_copy(deep=True),
-                        [item.model_copy(deep=True) for item in state.evidence],
-                    )
-                )
-        except TimeoutError:
-            return stop("timed_out", "Investigation or model operation timed out")
-        except Exception:
-            return stop("failed", "Investigation model failed or returned invalid output")
-        if decision.diagnosis:
-            valid_ids = {e.id for e in state.evidence if e.data is not None}
-            if not decision.diagnosis.evidence_ids or not set(
-                decision.diagnosis.evidence_ids
-            ).issubset(valid_ids):
-                return {
-                    **stop("failed", "Diagnosis lacks valid evidence references"),
-                    "decision": decision,
-                }
-            return {"decision": decision, "diagnosis": decision.diagnosis, "done": True}
-        return {"decision": decision, "done": False}
 
-    async def prepare_tool(state: AgentInvestigatorState):
-        request = state.decision.tool
-        if state.counts.tool >= limits.max_tool_calls:
-            return stop("limited", "Tool call budget exhausted")
-        if request.namespace != state.incident.namespace:
-            return stop("failed", "Tool namespace differs from incident namespace")
-        if request.name != "list_pods" and not request.name_argument:
-            return stop("failed", "Tool requires a resource name")
-        key = request.model_dump_json()
-        if key in state.seen:
-            return stop("limited", "Repeated tool request")
-        return {
-            "seen": state.seen | {key},
-            "counts": state.counts.model_copy(update={"tool": state.counts.tool + 1}),
-        }
-
-    async def collect(state: AgentInvestigatorState):
-        request = state.decision.tool
-        item = Evidence(
-            id=f"e{state.counts.tool}",
-            tool=request.name,
-            arguments=request.model_dump(mode="json"),
+    async def investigate(state: AgentInvestigatorState):
+        response = await investigator.ainvoke(
+            [
+                ("system", SYSTEM_PROMPT),
+                ("system", f"Incident: {state['incident']}"),
+                *state["messages"],
+            ]
         )
-        try:
-            async with asyncio.timeout(limits.operation_timeout_seconds):
-                data = await tools.call_tool(request.model_copy(deep=True))
-            if not isinstance(data, dict):
-                raise ValueError("Tool response must be a JSON object")
-            encoded = json.dumps(data, allow_nan=False)
-            if len(encoded.encode()) > limits.max_evidence_bytes:
-                item.error = "Tool response exceeded evidence size limit"
-            else:
-                item.data = sanitize_evidence(json.loads(encoded))
-        except TimeoutError:
-            item.error = "Tool invocation timed out"
-        except Exception:
-            item.error = "Tool invocation failed"
-        return {"evidence": [*state.evidence, item]}
+        return {"messages": [response]}
 
-    builder = StateGraph(AgentInvestigatorState)
-    for name, node in (
-        ("prepare", prepare),
-        ("decide", decide),
-        ("prepare_tool", prepare_tool),
-        ("collect", collect),
-    ):
-        builder.add_node(name, node)
-    builder.add_edge(START, "prepare")
-    builder.add_conditional_edges("prepare", lambda s: END if s.done else "decide")
-    builder.add_conditional_edges("decide", lambda s: END if s.done else "prepare_tool")
-    builder.add_conditional_edges("prepare_tool", lambda s: END if s.done else "collect")
-    builder.add_edge("collect", "prepare")
-    return builder.compile()
+    async def diagnose(state: AgentInvestigatorState):
+        investigation_history = [
+                            {
+                                "role": message.type,
+                                "content": message.content,
+                                "tool_calls": getattr(message, "tool_calls", []),
+                                "tool_call_id": getattr(message, "tool_call_id", None),
+                            }
+                            for message in state["messages"]
+                        ]
+        result = await diagnostician.ainvoke(
+            [
+                (
+                    "system", DIAGNOSE_SYSTEM_PROMPT
+                ),
+                (
+                    "user",
+                    json.dumps({
+                        "incident": state["incident"].model_dump(mode="json"),
+                        "investigation_history": investigation_history,
+                    }),
+                ),
+            ]
+        )
+        if result["parsing_error"] is not None or result["parsed"] is None:
+            raw = result["raw"]
+            logger.warning(
+                "Diagnosis output could not be parsed (content_length=%d, tool_calls=%d, "
+                "finish_reason=%s)",
+                len(raw.content),
+                len(getattr(raw, "tool_calls", [])),
+                raw.response_metadata.get("done_reason")
+                or raw.response_metadata.get("finish_reason"),
+            )
+            raise ValueError("Diagnosis model returned empty or invalid structured output")
+        return {"diagnosis": result["parsed"]}
+    
+    def should_continue(state: AgentInvestigatorState):
+        messages = state["messages"]
+        last_message = messages[-1]
+        if not last_message.tool_calls or state["counts"]["tool"] > limits.max_tool_calls:
+            return "diagnose"
+        else:
+            state["counts"]["tool"] += 1
+            return "tools"
+        
+    graph = StateGraph(AgentInvestigatorState)
+
+    graph.add_node("investigate", investigate)
+    graph.add_node("tools", tool_node)
+    graph.add_node("diagnose", diagnose)
+
+    graph.add_edge(START, "investigate")
+
+    graph.add_conditional_edges(
+        "investigate",
+        should_continue,
+        {
+            "tools": "tools",
+            "diagnose": "diagnose",
+        },
+    )
+
+    graph.add_edge("tools", "investigate")
+    graph.add_edge("diagnose", END)
+
+    return graph.compile()

@@ -16,3 +16,4 @@ class Settings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "WARNING"
     model_name: str | None = Field(default=None, min_length=1)
     allowed_namespaces: set[str] = Field(default_factory=lambda: {"aiops-lab"})
+    mcp_server_url: str | None = Field(default=None, min_length=1) 
