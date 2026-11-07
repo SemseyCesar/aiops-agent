@@ -1,5 +1,6 @@
 """Application assembly and dependency injection boundary."""
 
+import argparse
 import asyncio
 import uvicorn
 
@@ -9,32 +10,35 @@ from .bootstrap import AppContainer, bootstrap
 from app.api.api import create_api
 
 
-async def main() -> None:
-    settings = Settings()
-    configure_logging(settings.log_level)
+async def main(config_path: str = "config.yaml") -> None:
+    settings = Settings.from_yaml(config_path)
+    configure_logging(settings.logging.level)
 
     container: AppContainer = await bootstrap(settings)
-    app = create_api(container)
+    app = create_api(container.investigator)
 
     server = uvicorn.Server(
         uvicorn.Config(
             app,
-            host=settings.host,
-            port=settings.port,
-            log_level=settings.log_level.lower(),
-            access_log=settings.uvicorn_access_log,
-            proxy_headers=settings.uvicorn_proxy_headers,
-            forwarded_allow_ips=settings.uvicorn_forwarded_allow_ips,
-            timeout_keep_alive=settings.uvicorn_timeout_keep_alive,
-            timeout_graceful_shutdown=settings.uvicorn_timeout_graceful_shutdown,
-            limit_concurrency=settings.uvicorn_limit_concurrency,
-            limit_max_requests=settings.uvicorn_limit_max_requests,
-            server_header=settings.uvicorn_server_header,
-            date_header=settings.uvicorn_date_header,
+            host=settings.server.host,
+            port=settings.server.port,
+            log_level=settings.logging.level.lower(),
+            access_log=settings.server.access_log,
+            proxy_headers=settings.server.proxy_headers,
+            forwarded_allow_ips=settings.server.forwarded_allow_ips,
+            timeout_keep_alive=settings.server.timeout_keep_alive,
+            timeout_graceful_shutdown=settings.server.timeout_graceful_shutdown,
+            limit_concurrency=settings.server.limit_concurrency,
+            limit_max_requests=settings.server.limit_max_requests,
+            server_header=settings.server.server_header,
+            date_header=settings.server.date_header,
         )
     )
     await server.serve()
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    parser = argparse.ArgumentParser(description="Run the AIOps agent")
+    parser.add_argument("--config", default="config.yaml", help="Path to the YAML configuration")
+    args = parser.parse_args()
+    asyncio.run(main(args.config))

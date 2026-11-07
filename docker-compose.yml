@@ -2,17 +2,12 @@ services:
   app:
     build: .
     command: ["python", "-m", "app.main"]
-    env_file: .env
     environment:
-      AIOPS_LOG_LEVEL: DEBUG
-      AIOPS_HOST: 0.0.0.0
-      AIOPS_PORT: ${AIOPS_PORT:-8000}
-      AIOPS_UVICORN_ACCESS_LOG: "false"
-      AIOPS_MCP_SERVER_URL: http://kubernetes-mcp-server:8080/mcp
       OLLAMA_HOST: http://host.docker.internal:11434
     ports:
-      - "127.0.0.1:${AIOPS_PORT:-8000}:${AIOPS_PORT:-8000}"
+      - "127.0.0.1:8000:8000"
     volumes:
+      - ./docker/config.yaml:/app/config.yaml:ro
       - ./app:/app/app:ro
       - ./mock:/app/mock:ro
     extra_hosts:

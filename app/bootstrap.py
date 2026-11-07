@@ -10,16 +10,16 @@ class AppContainer:
 
 
 async def bootstrap(settings: Settings) -> AppContainer:
-    limits = settings.investigation_limits.model_copy(deep=True)
+    limits = settings.investigator.limits.model_copy(deep=True)
     graph = await build_investigation_graph(
-        model_name=settings.model_name,
-        mcp_server_url=settings.mcp_server_url,
+        model_name=settings.investigator.model_name,
+        mcp_server_url=settings.investigator.mcp_server_url,
         max_model_calls=limits.max_model_calls,
     )
 
     investigator = Investigator(
         graph=graph,
-        allowed_namespaces=settings.allowed_namespaces,
+        allowed_namespaces=settings.investigator.allowed_namespaces,
         limits=limits,
     )
 

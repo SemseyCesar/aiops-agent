@@ -13,9 +13,9 @@ WORKDIR /app
 RUN groupadd --gid 10001 aiops && useradd --uid 10001 --gid aiops --no-create-home aiops
 COPY --from=builder /app/.venv /app/.venv
 COPY app ./app
-COPY mock ./mock
+COPY config.yaml ./config.yaml
 USER 10001:10001
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen(f\"http://127.0.0.1:{os.getenv('AIOPS_PORT', '8000')}/health\", timeout=2)"]
+    CMD ["python", "-c", "import urllib.request; from app.config import Settings; urllib.request.urlopen(f\"http://127.0.0.1:{Settings.from_yaml().server.port}/health\", timeout=2)"]
 CMD ["python", "-m", "app.main"]
