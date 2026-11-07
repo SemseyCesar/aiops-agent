@@ -1,34 +1,24 @@
 services:
-  # app:
-  #   build: .
-  #   command:
-  #     - uvicorn
-  #     - app.main:main
-  #     - --factory
-  #     - --host
-  #     - 0.0.0.0
-  #     - --port
-  #     - "8000"
-  #     - --reload
-  #     - --reload-dir
-  #     - /app/app
-  #     - --reload-dir
-  #     - /app/mock
-  #     - --no-access-log
-  #   env_file: .env
-  #   environment:
-  #     AIOPS_LOG_LEVEL: DEBUG
-  #     AIOPS_MCP_SERVER_URL: http://kubernetes-mcp-server:8080/mcp
-  #     OLLAMA_HOST: http://host.docker.internal:11434
-  #   ports:
-  #     - "127.0.0.1:8000:8000"
-  #   volumes:
-  #     - ./app:/app/app:ro
-  #     - ./mock:/app/mock:ro
-  #   extra_hosts:
-  #     - "host.docker.internal:host-gateway"
-  #   depends_on:
-  #     - kubernetes-mcp-server
+  app:
+    build: .
+    command: ["python", "-m", "app.main"]
+    env_file: .env
+    environment:
+      AIOPS_LOG_LEVEL: DEBUG
+      AIOPS_HOST: 0.0.0.0
+      AIOPS_PORT: ${AIOPS_PORT:-8000}
+      AIOPS_UVICORN_ACCESS_LOG: "false"
+      AIOPS_MCP_SERVER_URL: http://kubernetes-mcp-server:8080/mcp
+      OLLAMA_HOST: http://host.docker.internal:11434
+    ports:
+      - "127.0.0.1:${AIOPS_PORT:-8000}:${AIOPS_PORT:-8000}"
+    volumes:
+      - ./app:/app/app:ro
+      - ./mock:/app/mock:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - kubernetes-mcp-server
 
   kubernetes-mcp-server:
     image: quay.io/containers/kubernetes_mcp_server:latest
