@@ -1,34 +1,74 @@
 import pytest
 from pydantic import ValidationError
+from yaml import YAMLError
 
 from app.config import Settings
 
 
-@pytest.fixture(autouse=True)
-def clean_environment(monkeypatch):
-    for key in ("AIOPS_APP_NAME", "AIOPS_ENVIRONMENT", "AIOPS_LOG_LEVEL"):
-        monkeypatch.delenv(key, raising=False)
-
-
 def test_defaults_need_no_external_configuration():
-    settings = Settings(_env_file=None)
-    assert settings.app_name == "aiops-agent"
-    assert settings.environment == "local"
-    assert settings.log_level == "WARNING"
+    settings = Settings()
+    assert settings.app.name == "aiops-agent"
+    assert settings.logging.level == "WARNING"
+    assert settings.server.port == 8000
 
 
-def test_environment_overrides_dotenv(monkeypatch, tmp_path):
-    dotenv = tmp_path / ".env"
-    dotenv.write_text("AIOPS_LOG_LEVEL=WARNING\nAIOPS_APP_NAME=from-file\n")
-    monkeypatch.setenv("AIOPS_LOG_LEVEL", "DEBUG")
-    settings = Settings(_env_file=dotenv)
-    assert settings.log_level == "DEBUG"
-    assert settings.app_name == "from-file"
+def test_nested_yaml_configuration(tmp_path):
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        "app:\n  name: custom-agent\n  environment: production\n"
+        "logging:\n  level: DEBUG\n"
+        "server:\n  port: 9000\n"
+        "investigator:\n  allowed_namespaces: [sandbox, monitoring]\n"
+        "  limits:\n    max_model_calls: 3\n    timeout_seconds: 12.5\n"
+    )
+    settings = Settings.from_yaml(config)
+    assert settings.app.name == "custom-agent"
+    assert settings.app.environment == "production"
+    assert settings.logging.level == "DEBUG"
+    assert settings.server.port == 9000
+    assert settings.server.host == "0.0.0.0"
+    assert settings.investigator.allowed_namespaces == {"sandbox", "monitoring"}
+    assert settings.investigator.limits.max_model_calls == 3
+    assert settings.investigator.limits.timeout_seconds == 12.5
 
 
-@pytest.mark.parametrize(
-    "overrides", [{"log_level": "TRACE"}, {"environment": "unknown"}, {"app_name": ""}]
-)
-def test_invalid_settings_fail_fast(overrides):
+@pytest.mark.parametrize("content", [
+    "logging: {level: TRACE}",
+    "app: {environment: unknown}",
+    "app: {name: ''}",
+    "server: {port: 70000}",
+    "investigator: {limits: {max_model_calls: 0}}",
+    "server: {prot: 8000}",
+    "unknown: true",
+    "- not-a-mapping",
+])
+def test_invalid_yaml_settings_fail_fast(tmp_path, content):
+    config = tmp_path / "config.yaml"
+    config.write_text(content)
     with pytest.raises(ValidationError):
-        Settings(_env_file=None, **overrides)
+        Settings.from_yaml(config)
+
+
+def test_missing_config_fails_fast(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        Settings.from_yaml(tmp_path / "missing.yaml")
+
+
+def test_malformed_yaml_fails_fast(tmp_path):
+    config = tmp_path / "config.yaml"
+    config.write_text("server: [")
+    with pytest.raises(YAMLError):
+        Settings.from_yaml(config)
+
+
+def test_empty_yaml_uses_defaults(tmp_path):
+    config = tmp_path / "config.yaml"
+    config.write_text("")
+    assert Settings.from_yaml(config) == Settings()
+
+
+def test_environment_does_not_override_yaml(tmp_path, monkeypatch):
+    config = tmp_path / "config.yaml"
+    config.write_text("logging: {level: INFO}")
+    monkeypatch.setenv("AIOPS_LOG_LEVEL", "DEBUG")
+    assert Settings.from_yaml(config).logging.level == "INFO"
