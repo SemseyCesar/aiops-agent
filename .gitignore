@@ -17,5 +17,6 @@ build/
 *.egg-info/
 .DS_Store
 .github
-.vscode
+.vscode/*
+!.vscode/launch.json
 config.yaml
