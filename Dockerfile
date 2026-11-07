@@ -5,13 +5,29 @@ COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
+
+FROM builder AS builder-runtime
 RUN uv sync --locked --no-dev --no-install-project
+
+FROM builder AS builder-dev
+RUN uv sync --locked --group dev --no-install-project
+
+FROM python:3.12-slim AS development
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH="/app/.venv/bin:$PATH"
+WORKDIR /app
+RUN groupadd --gid 10001 aiops && useradd --uid 10001 --gid aiops --no-create-home aiops
+COPY --from=builder-dev /app/.venv /app/.venv
+COPY app ./app
+COPY config.yaml ./config.yaml
+USER 10001:10001
+EXPOSE 8000
+CMD ["watchfiles","python -m app.main"]
 
 FROM python:3.12-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH="/app/.venv/bin:$PATH"
 WORKDIR /app
 RUN groupadd --gid 10001 aiops && useradd --uid 10001 --gid aiops --no-create-home aiops
-COPY --from=builder /app/.venv /app/.venv
+COPY --from=builder-runtime /app/.venv /app/.venv
 COPY app ./app
 COPY config.yaml ./config.yaml
 USER 10001:10001

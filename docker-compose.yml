@@ -1,7 +1,9 @@
 services:
   app:
-    build: .
-    command: ["python", "-m", "app.main"]
+    build:
+      context: .
+      target: development
+    command: ["watchfiles", "python -m app.main"]
     environment:
       OLLAMA_HOST: http://host.docker.internal:11434
     ports:
@@ -13,10 +15,17 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
-      - kubernetes-mcp-server
+      kubernetes-mcp-server:
+        condition: service_healthy
 
   kubernetes-mcp-server:
     image: quay.io/containers/kubernetes_mcp_server:latest
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
     command: ["--config", "/etc/kubernetes-mcp-server/config.toml"]
     ports:
       - "127.0.0.1:8080:8080"

@@ -41,6 +41,7 @@ dev = [
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "ruff" },
+    { name = "watchfiles" },
 ]
 
 [package.metadata]
@@ -62,6 +63,7 @@ dev = [
     { name = "pytest", specifier = ">=8.3,<10" },
     { name = "pytest-asyncio", specifier = ">=0.25,<2" },
     { name = "ruff", specifier = ">=0.9,<1" },
+    { name = "watchfiles", specifier = ">=1,<2" },
 ]
 
 [[package]]
