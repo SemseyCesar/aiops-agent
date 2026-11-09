@@ -1,8 +1,9 @@
 from dataclasses import dataclass
 
-from app.agent.investigator.graph import build_investigation_graph
 from app.agent.investigator.runner import Investigator
+from app.agent.investigator.graph import build_investigation_graph, get_tools, init_diagnosis_model, init_investigation_model
 from app.config import Settings
+
 
 @dataclass
 class AppContainer:
@@ -10,17 +11,17 @@ class AppContainer:
 
 
 async def bootstrap(settings: Settings) -> AppContainer:
-    limits = settings.investigator.limits.model_copy(deep=True)
-    graph = await build_investigation_graph(
-        model_name=settings.investigator.model_name,
-        mcp_server_url=settings.investigator.mcp_server_url,
-        max_model_calls=limits.max_model_calls,
+    graph = build_investigation_graph(
+        investigator_model=init_investigation_model(settings.investigator.model_name),
+        diagnosis_model=init_diagnosis_model(settings.investigator.model_name),
+        tools= await get_tools(settings.investigator.mcp_server_url),
+        max_model_calls=settings.investigator.limits.max_model_calls
     )
 
     investigator = Investigator(
         graph=graph,
         allowed_namespaces=settings.investigator.allowed_namespaces,
-        limits=limits,
+        limits=settings.investigator.limits,
     )
 
     return AppContainer(

@@ -2,8 +2,9 @@
 
 import json
 import logging
+from collections.abc import Sequence
 
-from langchain.chat_models import init_chat_model
+from langchain.chat_models import init_chat_model, BaseChatModel
 from langchain.mcp import MCPAdapter
 from langchain_core.tools import BaseTool
 from langgraph.graph import END, START, StateGraph
@@ -17,10 +18,19 @@ from .prompts import DIAGNOSE_SYSTEM_PROMPT, SYSTEM_PROMPT
 
 logger = logging.getLogger(__name__)
 
-async def get_tools(mcp_server_url) -> list[BaseTool]:
+async def get_tools(mcp_server_url: str | None) -> list[BaseTool]:
     async with MCPAdapter(mcp_server_url) as adapter:
         return await adapter.list_tools()
-    
+
+def init_investigation_model(model_name: str):
+    return init_chat_model(model_name)
+
+def init_diagnosis_model(model_name: str):
+    diagnosis_options = {"temperature": 0}
+    if model_name is not None and model_name.startswith("ollama:"):
+        diagnosis_options["reasoning"] = False
+    return init_chat_model(model_name, **diagnosis_options)
+
 def normalize_tool_content(content) -> dict:
     """Preserve any tool output using Evidence.data's dict format."""
     if isinstance(content, str):
@@ -34,20 +44,17 @@ def normalize_tool_content(content) -> dict:
     return {"output": content}
 
 
-async def build_investigation_graph(
-    model_name: str,
-    mcp_server_url: str,
-    max_model_calls: int = 5,
+def build_investigation_graph(
+    investigator_model: BaseChatModel,
+    diagnosis_model: BaseChatModel,
+    tools: Sequence[BaseTool],
+    max_model_calls: int = 5
 ) -> CompiledStateGraph:
-
-
-    tools = await get_tools(mcp_server_url)
-    investigator = init_chat_model(model_name).bind_tools(tools)
-    diagnosis_options = {"temperature": 0}
-    if model_name.startswith("ollama:"):
-        diagnosis_options["reasoning"] = False
-    diagnosis_model = init_chat_model(model_name, **diagnosis_options)
-    diagnostician = diagnosis_model.with_structured_output(Diagnosis, include_raw=True)
+    """Wire the graph using injected models and tools."""
+    investigator = investigator_model.bind_tools(tools)
+    diagnostician = diagnosis_model.with_structured_output(
+        Diagnosis, include_raw=True
+    )
     tool_node = ToolNode(tools, handle_tool_errors=True)
 
 

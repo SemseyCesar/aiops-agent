@@ -4,15 +4,13 @@ import pytest
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import tool
 
-from app.agent.investigator.errors import InvalidAgentOutput, InvestigationTimedOut
+from app.agent.investigator.errors import InvalidAgentOutput
 from app.agent.investigator.graph import build_investigation_graph, get_tools
 from app.agent.investigator.models import (
     Diagnosis,
     Evidence,
-    InvestigationLimits,
     InvestigationOutcome,
 )
-# from app.agent.investigator.runner import Investigator
 from app.models.incident import Incident
 
 INCIDENT = Incident(namespace="aiops-lab", pod="web-123", summary="Repeated restarts")
@@ -46,67 +44,71 @@ def valid_diagnosis() -> Diagnosis:
     )
 
 
-def make_graph_mocks(monkeypatch, *, tool_fn, model_responses, diagnosis_result=None):
-    registered_tool = tool_fn
-    investigator = Mock()
-    investigator.ainvoke = AsyncMock(side_effect=model_responses)
-    investigator.bind_tools = Mock(return_value=investigator)
+def make_investigator_model(*, model_responses):
+    investigator_model = Mock()
+    investigator_model.ainvoke = AsyncMock(side_effect=model_responses)
+    investigator_model.bind_tools.return_value = investigator_model
+    return investigator_model
 
-    diagnostician = Mock()
-    diagnostician.ainvoke = AsyncMock(
+
+def make_diagnosis_model(*, diagnosis_result=valid_diagnosis()):
+    diagnosis_model = Mock()
+    diagnosis_model.with_structured_output.return_value = diagnosis_model
+    diagnosis_model.ainvoke = AsyncMock(
         return_value={
             "raw": AIMessage(content="structured diagnosis"),
-            "parsed": diagnosis_result or valid_diagnosis(),
+            "parsed": diagnosis_result,
         }
     )
-    diagnosis_model = Mock()
-    diagnosis_model.with_structured_output.return_value = diagnostician
-
-    models = iter([investigator, diagnosis_model])
-    init_model = Mock(side_effect=lambda *args, **kwargs: next(models))
-    monkeypatch.setattr("app.agent.investigator.graph.get_tools", AsyncMock(return_value=[registered_tool]))
-    monkeypatch.setattr("app.agent.investigator.graph.init_chat_model", init_model)
-    return investigator, diagnostician
+    return diagnosis_model
 
 
 @pytest.mark.asyncio
-async def test_investigate_executes_selected_tool_and_returns_structured_diagnosis(monkeypatch):
+async def test_investigate_executes_selected_tool_and_returns_structured_diagnosis():
     calls = []
 
     @tool
     def read_pod(pod: str) -> str:
         """Return the requested pod status."""
         calls.append(pod)
-        return "{\"phase\": \"Running\"}"
+        return '{"phase": "Running"}'
 
     first_response = AIMessage(
         content="",
-        tool_calls=[{"name": "read_pod", "args": {"pod": "web-123"}, "id": "call-1", "type": "tool_call"}],
+        tool_calls=[
+            {"name": "read_pod", "args": {"pod": "web-123"}, "id": "call-1", "type": "tool_call"}
+        ],
     )
     final_response = AIMessage(content="The pod recovered after restarting.")
-    investigator, diagnostician = make_graph_mocks(
-        monkeypatch, tool_fn=read_pod, model_responses=[first_response, final_response]
+    investigator_model = make_investigator_model(model_responses=[first_response, final_response])
+    diagnosis_model = make_diagnosis_model()
+    graph = build_investigation_graph(
+        investigator_model=investigator_model,
+        diagnosis_model=diagnosis_model,
+        tools=[read_pod],
+        max_model_calls=3,
     )
-    graph = await build_investigation_graph("fake:model", "mock://mcp", max_model_calls=3)
 
     state = await graph.ainvoke(initial_state())
 
     assert calls == ["web-123"]
     assert state["counts"]["model"] == 3  # two investigation calls plus diagnosis
     assert isinstance(state["diagnosis"], Diagnosis)
-    assert state["diagnosis"].probable_cause.startswith("The pod is restarting")
+    assert state["diagnosis"].probable_cause.startswith("The pod is restarting")  # ?
     assert any(
         isinstance(message, ToolMessage) and "Running" in message.content
         for message in state["messages"]
-    )
-    investigator.ainvoke.assert_awaited()
-    diagnostician.ainvoke.assert_awaited_once()
-    diagnosis_request = diagnostician.ainvoke.await_args.args[0]
+    )  # ?
+    investigator_model.bind_tools.assert_called_once_with([read_pod])
+    diagnosis_model.with_structured_output.assert_called_once_with(Diagnosis, include_raw=True)
+    investigator_model.ainvoke.assert_awaited()
+    diagnosis_model.ainvoke.assert_awaited_once()
+    diagnosis_request = diagnosis_model.ainvoke.await_args.args[0]
     assert "Running" in diagnosis_request[1][1]
 
 
 @pytest.mark.asyncio
-async def test_model_call_limit_routes_to_diagnosis_before_running_tool(monkeypatch):
+async def test_model_call_limit_routes_to_diagnosis_before_running_tool():
     tool_calls = []
 
     @tool
@@ -117,21 +119,29 @@ async def test_model_call_limit_routes_to_diagnosis_before_running_tool(monkeypa
 
     response = AIMessage(
         content="",
-        tool_calls=[{"name": "read_pod", "args": {"pod": "web-123"}, "id": "call-1", "type": "tool_call"}],
+        tool_calls=[
+            {"name": "read_pod", "args": {"pod": "web-123"}, "id": "call-1", "type": "tool_call"}
+        ],
     )
-    _, diagnostician = make_graph_mocks(monkeypatch, tool_fn=read_pod, model_responses=[response])
-    graph = await build_investigation_graph("fake:model", "mock://mcp", max_model_calls=1)
+    investigator_model = make_investigator_model(model_responses=[response])
+    diagnosis_model = make_diagnosis_model()
+    graph = build_investigation_graph(
+        investigator_model=investigator_model,
+        diagnosis_model=diagnosis_model,
+        tools=[read_pod],
+        max_model_calls=1,
+    )
 
     state = await graph.ainvoke(initial_state())
 
     assert tool_calls == []
     assert state["counts"]["model"] == 2  # one investigation call plus the diagnosis call
     assert isinstance(state["diagnosis"], Diagnosis)
-    diagnostician.ainvoke.assert_awaited_once()
+    diagnosis_model.ainvoke.assert_awaited_once()
 
 
 @pytest.mark.asyncio
-async def test_tool_failure_is_captured_by_tool_node_and_graph_continues(monkeypatch):
+async def test_tool_failure_is_captured_by_tool_node_and_graph_continues():
     @tool
     def read_pod(pod: str) -> str:
         """Return the requested pod status."""
@@ -139,11 +149,19 @@ async def test_tool_failure_is_captured_by_tool_node_and_graph_continues(monkeyp
 
     response = AIMessage(
         content="",
-        tool_calls=[{"name": "read_pod", "args": {"pod": "web-123"}, "id": "call-1", "type": "tool_call"}],
+        tool_calls=[
+            {"name": "read_pod", "args": {"pod": "web-123"}, "id": "call-1", "type": "tool_call"}
+        ],
     )
     final_response = AIMessage(content="The pod status could not be retrieved.")
-    make_graph_mocks(monkeypatch, tool_fn=read_pod, model_responses=[response, final_response])
-    graph = await build_investigation_graph("fake:model", "mock://mcp", max_model_calls=3)
+    investigator_model = make_investigator_model(model_responses=[response, final_response])
+    diagnosis_model = make_diagnosis_model()
+    graph = build_investigation_graph(
+        investigator_model=investigator_model,
+        diagnosis_model=diagnosis_model,
+        tools=[read_pod],
+        max_model_calls=3,
+    )
 
     state = await graph.ainvoke(initial_state())
 
@@ -154,7 +172,7 @@ async def test_tool_failure_is_captured_by_tool_node_and_graph_continues(monkeyp
 
 
 @pytest.mark.asyncio
-async def test_invalid_tool_call_response_is_rejected(monkeypatch):
+async def test_invalid_tool_call_response_is_rejected():
     @tool
     def read_pod(pod: str) -> str:
         """Return the requested pod status."""
@@ -162,42 +180,41 @@ async def test_invalid_tool_call_response_is_rejected(monkeypatch):
 
     response = AIMessage(
         content="",
-        invalid_tool_calls=[{"name": "read_pod", "args": "{", "id": "call-1", "error": "invalid JSON"}],
+        invalid_tool_calls=[
+            {"name": "read_pod", "args": "{", "id": "call-1", "error": "invalid JSON"}
+        ],
     )
-    make_graph_mocks(monkeypatch, tool_fn=read_pod, model_responses=[response])
-    graph = await build_investigation_graph("fake:model", "mock://mcp")
+    investigator_model = make_investigator_model(model_responses=[response])
+    diagnosis_model = make_diagnosis_model()
+    graph = build_investigation_graph(
+        investigator_model=investigator_model, diagnosis_model=diagnosis_model, tools=[read_pod]
+    )
 
     with pytest.raises(InvalidAgentOutput):
         await graph.ainvoke(initial_state())
 
 
 @pytest.mark.asyncio
-async def test_diagnose_rejects_unparseable_structured_output(monkeypatch):
+async def test_diagnose_rejects_unparseable_structured_output():
     @tool
     def read_pod(pod: str) -> str:
         """Return the requested pod status."""
         return "Running"
 
-    investigator = Mock()
-    investigator.ainvoke = AsyncMock(return_value=AIMessage(content="No tool required"))
-    investigator.bind_tools.return_value = investigator
-    diagnostician = Mock()
-    diagnostician.ainvoke = AsyncMock(
+    investigator_model = make_investigator_model(
+        model_responses=[AIMessage(content="No tool required")]
+    )
+    diagnosis_model = make_diagnosis_model()
+    diagnosis_model.ainvoke = AsyncMock(
         return_value={
             "raw": AIMessage(content="not JSON"),
             "parsed": None,
             "parsing_error": ValueError("bad output"),
         }
     )
-    diagnosis_model = Mock()
-    diagnosis_model.with_structured_output.return_value = diagnostician
-    models = iter([investigator, diagnosis_model])
-    monkeypatch.setattr("app.agent.investigator.graph.get_tools", AsyncMock(return_value=[read_pod]))
-    monkeypatch.setattr(
-        "app.agent.investigator.graph.init_chat_model",
-        Mock(side_effect=lambda *a, **kw: next(models)),
+    graph = build_investigation_graph(
+        investigator_model=investigator_model, diagnosis_model=diagnosis_model, tools=[read_pod]
     )
-    graph = await build_investigation_graph("fake:model", "mock://mcp")
 
     with pytest.raises(InvalidAgentOutput):
         await graph.ainvoke(initial_state())
@@ -222,25 +239,27 @@ async def test_mcp_adapter_lists_tools_inside_async_context(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_empty_evidence_still_produces_a_diagnosis_without_real_llm(monkeypatch):
-    investigator, diagnostician = make_graph_mocks(
-        monkeypatch, tool_fn=None, model_responses=[AIMessage(content="No tool is needed.")]
+async def test_empty_evidence_still_produces_a_diagnosis_without_real_llm():
+    investigator_model = make_investigator_model(
+        model_responses=[AIMessage(content="No tool is needed.")]
     )
-    monkeypatch.setattr("app.agent.investigator.graph.get_tools", AsyncMock(return_value=[]))
-    graph = await build_investigation_graph("fake:model", "mock://mcp")
+    diagnosis_model = make_diagnosis_model()
+    graph = build_investigation_graph(
+        investigator_model=investigator_model, diagnosis_model=diagnosis_model, tools=[]
+    )
 
     state = await graph.ainvoke(initial_state())
 
     assert state["messages"][-1].content == "No tool is needed."
     assert isinstance(state["diagnosis"], Diagnosis)
-    assert investigator.ainvoke.await_count == 1
-    diagnostician.ainvoke.assert_awaited_once()
-    diagnosis_request = diagnostician.ainvoke.await_args.args[0]
+    assert investigator_model.ainvoke.await_count == 1
+    diagnosis_model.ainvoke.assert_awaited_once()
+    diagnosis_request = diagnosis_model.ainvoke.await_args.args[0]
     assert '"investigation_history"' in diagnosis_request[1][1]
 
 
 @pytest.mark.asyncio
-async def test_repeated_tool_transitions_stop_at_model_call_limit(monkeypatch):
+async def test_repeated_tool_transitions_stop_at_model_call_limit():
     calls = []
 
     @tool
@@ -253,41 +272,39 @@ async def test_repeated_tool_transitions_stop_at_model_call_limit(monkeypatch):
         AIMessage(
             content="",
             tool_calls=[
-                {"name": "read_pod", "args": {"pod": "web-123"}, "id": "call-1", "type": "tool_call"}
+                {
+                    "name": "read_pod",
+                    "args": {"pod": "web-123"},
+                    "id": "call-1",
+                    "type": "tool_call",
+                }
             ],
         ),
         AIMessage(
             content="",
             tool_calls=[
-                {"name": "read_pod", "args": {"pod": "web-123"}, "id": "call-2", "type": "tool_call"}
+                {
+                    "name": "read_pod",
+                    "args": {"pod": "web-123"},
+                    "id": "call-2",
+                    "type": "tool_call",
+                }
             ],
         ),
     ]
-    investigator, diagnostician = make_graph_mocks(
-        monkeypatch, tool_fn=read_pod, model_responses=responses
+    investigator_model = make_investigator_model(model_responses=responses)
+    diagnosis_model = make_diagnosis_model()
+    graph = build_investigation_graph(
+        investigator_model=investigator_model,
+        diagnosis_model=diagnosis_model,
+        tools=[read_pod],
+        max_model_calls=3,
     )
-    graph = await build_investigation_graph("fake:model", "mock://mcp", max_model_calls=3)
 
     state = await graph.ainvoke(initial_state())
 
     assert calls == ["web-123"]
     assert [m.tool_call_id for m in state["messages"] if isinstance(m, ToolMessage)] == ["call-1"]
     assert isinstance(state["diagnosis"], Diagnosis)
-    assert investigator.ainvoke.await_count == 2
-    diagnostician.ainvoke.assert_awaited_once()
-
-
-# @pytest.mark.asyncio
-# async def test_investigator_converts_graph_timeout_to_timed_out_error():
-#     class SlowGraph:
-#         async def ainvoke(self, state, config):
-#             import asyncio
-
-#             await asyncio.sleep(0.05)
-
-#     with pytest.raises(InvestigationTimedOut):
-#         await Investigator(
-#             SlowGraph(),
-#             allowed_namespaces={INCIDENT.namespace},
-#             limits=InvestigationLimits(timeout_seconds=0.001),
-#         ).investigate(INCIDENT)
+    assert investigator_model.ainvoke.await_count == 2
+    diagnosis_model.ainvoke.assert_awaited_once()
