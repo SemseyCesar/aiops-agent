@@ -2,6 +2,7 @@ from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
+from langchain_core.messages import AIMessage, ToolMessage
 
 from app.agent.investigator.errors import InvestigationTimedOut
 from app.agent.investigator.models import (
@@ -10,6 +11,7 @@ from app.agent.investigator.models import (
     InvestigationOutcome,
     InvestigationResult,
 )
+from app.agent.investigator.runner import Investigator
 from app.api.api import create_api
 from app.models.incident import Incident
 
@@ -40,14 +42,11 @@ def result() -> InvestigationResult:
     )
 
 
-async def post_incident(app, payload=INCIDENT_PAYLOAD):
+async def post_incident(app, payload=INCIDENT_PAYLOAD, *, headers=None):
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        return await client.post("/incidents", json=payload)
-
-
-
+        return await client.post("/incidents", json=payload, headers=headers)
 
 
 @pytest.mark.asyncio
@@ -66,6 +65,68 @@ async def test_api_returns_structured_investigation_result():
     assert body["tool_calls"] == 1
     assert body["model_calls"] == 2
     investigator.investigate.assert_awaited_once_with(INCIDENT)
+
+
+@pytest.mark.asyncio
+async def test_api_returns_tool_trace_only_when_requested():
+    messages = [
+        AIMessage(
+            content="",
+            tool_calls=[
+                {"id": "call-1", "name": "read_pod", "args": {"pod": "web-123"}},
+                {"id": "call-2", "name": "read_logs", "args": {"pod": "web-123"}},
+            ],
+        ),
+        ToolMessage(content="Running", tool_call_id="call-1"),
+        ToolMessage(content="Tool error details", tool_call_id="call-2", status="error"),
+    ]
+
+    trace = [
+        {
+            "type": "ai",
+            "content": "",
+            "tool_calls": [
+                {"id": "call-1", "name": "read_pod"},
+                {"id": "call-2", "name": "read_logs"},
+            ],
+        },
+        {"type": "tool", "content": "Running", "tool_call_id": "call-1", "status": "success"},
+        {"type": "tool", "content": "[redacted]", "tool_call_id": "call-2", "status": "error"},
+    ]
+
+    async def complete(state, config):
+        return {
+            **state,
+            "diagnosis": DIAGNOSIS,
+            "messages": messages,
+            "counts": {"tool": 2, "model": 2},
+        }
+
+    api = create_api(Investigator(Mock(ainvoke=complete), {"aiops-lab"}))
+
+    baseline = await post_incident(api)
+    assert baseline.status_code == 200
+    assert "trace" not in baseline.json()
+    disabled = await post_incident(api, headers={"X-Debug-Trace": "false"})
+    assert disabled.status_code == 200
+    assert disabled.json() == baseline.json()
+
+    enabled = await post_incident(api, headers={"X-Debug-Trace": "true"})
+    assert enabled.status_code == 200
+    assert enabled.json() == {
+        **baseline.json(),
+        "trace": trace,
+    }
+
+
+@pytest.mark.asyncio
+async def test_api_rejects_an_invalid_debug_trace_header():
+    investigator = Mock(allowed_namespaces={"aiops-lab"}, investigate=AsyncMock())
+    response = await post_incident(create_api(investigator), headers={"X-Debug-Trace": "invalid"})
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["header", "X-Debug-Trace"]
+    investigator.investigate.assert_not_awaited()
 
 
 @pytest.mark.asyncio

@@ -1,10 +1,10 @@
 from typing import Any, Literal, TypedDict
 
+from langgraph.graph import MessagesState
 from pydantic import Field
 
 from app.models.base import StrictModel
 from app.models.incident import Incident
-from langgraph.graph import MessagesState
 
 
 class Evidence(StrictModel):
@@ -33,6 +33,7 @@ class InvestigationResult(StrictModel):
     tool_calls: int
     model_calls: int
     outcome: InvestigationOutcome
+    trace: list[dict[str, Any]] | None = Field(default=None, exclude_if=lambda trace: trace is None)
 
 
 class InvestigationLimits(StrictModel):
