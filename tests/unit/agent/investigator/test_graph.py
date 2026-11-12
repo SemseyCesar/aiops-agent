@@ -13,7 +13,12 @@ from app.agent.investigator.models import (
 )
 from app.models.incident import Incident
 
-INCIDENT = Incident(namespace="aiops-lab", pod="web-123", summary="Repeated restarts")
+INCIDENT = Incident(
+    summary="Repeated restarts",
+    affected_resources=[
+        {"api_version": "v1", "kind": "Pod", "name": "web-123", "namespace": "aiops-lab"},
+    ],
+)
 
 
 def initial_state():

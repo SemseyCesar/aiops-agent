@@ -16,6 +16,7 @@ class ConfigModel(BaseModel):
 class AppSettings(ConfigModel):
     name: str = Field(default="aiops-agent", min_length=1)
     environment: Literal["local", "test", "production"] = "local"
+    allowed_namespaces: set[str] = Field(default_factory=set)
 
 
 class LoggingSettings(ConfigModel):
@@ -38,7 +39,6 @@ class ServerSettings(ConfigModel):
 
 class InvestigatorSettings(ConfigModel):
     model_name: str | None = Field(default=None, min_length=1)
-    allowed_namespaces: set[str] = Field(default_factory=set)
     mcp_server_url: str | None = Field(default=None, min_length=1)
     limits: InvestigationLimits = Field(default_factory=InvestigationLimits)
 

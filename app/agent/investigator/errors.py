@@ -17,10 +17,6 @@ class InvalidAgentOutput(AgentError):
     default_message = "Investigation model returned empty or invalid structured output"
 
 
-class NamespaceNotAllowed(InvestigationError):
-    default_message = "Incident namespace is not allowed"
-
-
 class InvestigationTimedOut(InvestigationError):
     default_message = "Investigation or model operation timed out"
 

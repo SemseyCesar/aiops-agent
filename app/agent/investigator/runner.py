@@ -12,7 +12,6 @@ from .errors import (
     InvestigationError,
     InvestigationFailed,
     InvestigationTimedOut,
-    NamespaceNotAllowed,
 )
 from .models import (
     AgentInvestigatorState,
@@ -60,18 +59,14 @@ class Investigator:
     def __init__(
         self,
         graph,
-        allowed_namespaces: set[str],
         limits: InvestigationLimits | None = None,
     ):
-        self.allowed_namespaces = frozenset(allowed_namespaces)
         self.limits = (limits or InvestigationLimits()).model_copy(deep=True)
         self.graph = graph
 
     async def investigate(
         self, incident: Incident, *, debug_trace: bool = False
     ) -> InvestigationResult:
-        if incident.namespace not in self.allowed_namespaces:
-            raise NamespaceNotAllowed()
 
         state = AgentInvestigatorState(
             incident=incident,

@@ -16,9 +16,10 @@ def test_nested_yaml_configuration(tmp_path):
     config = tmp_path / "config.yaml"
     config.write_text(
         "app:\n  name: custom-agent\n  environment: production\n"
+        "  allowed_namespaces: [sandbox, monitoring]\n"
         "logging:\n  level: DEBUG\n"
         "server:\n  port: 9000\n"
-        "investigator:\n  allowed_namespaces: [sandbox, monitoring]\n"
+        "investigator:\n"
         "  limits:\n    max_model_calls: 3\n    timeout_seconds: 12.5\n"
     )
     settings = Settings.from_yaml(config)
@@ -27,7 +28,7 @@ def test_nested_yaml_configuration(tmp_path):
     assert settings.logging.level == "DEBUG"
     assert settings.server.port == 9000
     assert settings.server.host == "0.0.0.0"
-    assert settings.investigator.allowed_namespaces == {"sandbox", "monitoring"}
+    assert settings.app.allowed_namespaces == {"sandbox", "monitoring"}
     assert settings.investigator.limits.max_model_calls == 3
     assert settings.investigator.limits.timeout_seconds == 12.5
 

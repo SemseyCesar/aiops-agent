@@ -15,7 +15,10 @@ async def main(config_path: str = "config.yaml") -> None:
     configure_logging(settings.logging.level)
 
     container: AppContainer = await bootstrap(settings)
-    app = create_api(container.investigator)
+    app = create_api(
+        container.investigator,
+        allowed_namespaces=settings.app.allowed_namespaces,
+    )
 
     server = uvicorn.Server(
         uvicorn.Config(

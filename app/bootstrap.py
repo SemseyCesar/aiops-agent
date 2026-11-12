@@ -20,7 +20,6 @@ async def bootstrap(settings: Settings) -> AppContainer:
 
     investigator = Investigator(
         graph=graph,
-        allowed_namespaces=settings.investigator.allowed_namespaces,
         limits=settings.investigator.limits,
     )
 

@@ -97,8 +97,10 @@ in the current investigation environment.
 The input field available_tools lists each tool's name, description,
 and JSON Schema for its arguments. Select a name from this catalog
 and put its arguments directly in Decision.tool alongside name;
-do not add a nested arguments or parameters field. Use the incident
-namespace and follow the catalog's required fields and argument limits.
+do not add a nested arguments or parameters field. Use the namespace
+of the resource being investigated for namespaced queries. Omit the
+namespace for cluster-scoped queries. Follow the catalog's required
+fields and argument limits.
 
 Rules:
 

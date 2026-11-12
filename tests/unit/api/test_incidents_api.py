@@ -15,7 +15,19 @@ from app.agent.investigator.runner import Investigator
 from app.api.api import create_api
 from app.models.incident import Incident
 
-INCIDENT_PAYLOAD = {"namespace": "aiops-lab", "pod": "web-123", "summary": "Repeated restarts"}
+INCIDENT_PAYLOAD = {
+    "summary": "Repeated restarts",
+    "affected_resources": [
+        {"api_version": "v1", "kind": "Pod", "name": "web-123", "namespace": "aiops-lab"},
+        {"api_version": "v1", "kind": "Node", "name": "worker-03", "scope": "cluster"},
+        {
+            "api_version": "apps/v1",
+            "kind": "Deployment",
+            "name": "web",
+            "namespace": "frontend",
+        },
+    ],
+}
 INCIDENT = Incident(**INCIDENT_PAYLOAD)
 DIAGNOSIS = Diagnosis(
     probable_cause="The application process is restarting.",
@@ -51,20 +63,23 @@ async def post_incident(app, payload=INCIDENT_PAYLOAD, *, headers=None):
 
 @pytest.mark.asyncio
 async def test_api_returns_structured_investigation_result():
-    investigator = Mock(
-        allowed_namespaces={"aiops-lab"}, investigate=AsyncMock(return_value=result())
-    )
-    api = create_api(investigator)
+    async def complete(state, config):
+        return {**state, "diagnosis": DIAGNOSIS, "counts": {"tool": 1, "model": 2}}
+
+    graph = Mock(ainvoke=AsyncMock(side_effect=complete))
+    api = create_api(Investigator(graph), allowed_namespaces={"aiops-lab", "frontend"})
     response = await post_incident(api)
 
     assert response.status_code == 200
     body = response.json()
-    assert body["incident"] == INCIDENT_PAYLOAD
+    assert body["incident"] == INCIDENT.model_dump(mode="json")
+    assert body["incident"]["affected_resources"][0]["scope"] == "namespaced"
     assert body["outcome"]["status"] == "completed"
     assert body["diagnosis"]["probable_cause"] == DIAGNOSIS.probable_cause
     assert body["tool_calls"] == 1
     assert body["model_calls"] == 2
-    investigator.investigate.assert_awaited_once_with(INCIDENT)
+    graph.ainvoke.assert_awaited_once()
+    assert graph.ainvoke.await_args.args[0]["incident"] == INCIDENT
 
 
 @pytest.mark.asyncio
@@ -131,9 +146,9 @@ async def test_api_rejects_an_invalid_debug_trace_header():
 
 @pytest.mark.asyncio
 async def test_api_rejects_invalid_input_before_calling_investigator():
-    investigator = Mock(allowed_namespaces={"aiops-lab"}, investigate=AsyncMock())
-    api = create_api(investigator)
-    response = await post_incident(api, {**INCIDENT_PAYLOAD, "pod": ""})
+    investigator = Mock(investigate=AsyncMock())
+    api = create_api(investigator, allowed_namespaces={"aiops-lab"})
+    response = await post_incident(api, {**INCIDENT_PAYLOAD, "affected_resources": []})
 
     assert response.status_code == 422
     investigator.investigate.assert_not_awaited()
@@ -141,11 +156,9 @@ async def test_api_rejects_invalid_input_before_calling_investigator():
 
 @pytest.mark.asyncio
 async def test_api_returns_forbidden_for_disallowed_namespace():
-    investigator = Mock(allowed_namespaces={"aiops-lab"}, investigate=AsyncMock())
-    api = create_api(investigator)
-    response = await post_incident(
-        api, {**INCIDENT_PAYLOAD, "namespace": "default"}
-    )
+    investigator = Mock(investigate=AsyncMock())
+    api = create_api(investigator, allowed_namespaces={"aiops-lab"})
+    response = await post_incident(api)
 
     assert response.status_code == 403
     assert response.json() == {"detail": "Incident namespace is not allowed"}
@@ -154,11 +167,8 @@ async def test_api_returns_forbidden_for_disallowed_namespace():
 
 @pytest.mark.asyncio
 async def test_api_maps_investigation_timeout_to_gateway_timeout():
-    investigator = Mock(
-        allowed_namespaces={"aiops-lab"},
-        investigate=AsyncMock(side_effect=InvestigationTimedOut()),
-    )
-    api = create_api(investigator)
+    investigator = Mock(investigate=AsyncMock(side_effect=InvestigationTimedOut()))
+    api = create_api(investigator, allowed_namespaces={"aiops-lab", "frontend"})
     response = await post_incident(api)
 
     assert response.status_code == 504
