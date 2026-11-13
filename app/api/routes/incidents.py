@@ -4,15 +4,14 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 
-from app.agent.investigator.errors import InvestigationTimedOut
-from app.agent.investigator.models import InvestigationResult
-from app.agent.investigator.runner import Investigator
 from app.models.incident import Incident, NamespacedResourceRef
+from app.models.investigation import InvestigationResult
+from app.services.investigation import IInvestigationService, InvestigationTimedOut
 
 router = APIRouter(prefix="/incidents", tags=["incidents"])
 
 
-def get_investigator(request: Request) -> Investigator:
+def get_investigator(request: Request) -> IInvestigationService:
     return request.app.state.investigator
 
 
@@ -23,12 +22,12 @@ def get_investigator(request: Request) -> Investigator:
 async def investigate_incident(
     incident: Incident,
     request: Request,
-    investigator: Annotated[Investigator, Depends(get_investigator)],
+    investigator: Annotated[IInvestigationService, Depends(get_investigator)],
     debug_trace: Annotated[
         bool, Header(alias="X-Debug-Trace", description="Include the investigation tool trace")
     ] = False,
 ) -> InvestigationResult:
-    """Wait for an investigation and return its diagnosis, evidence, and outcome."""
+    """Wait for an investigation and return its diagnosis and supporting evidence."""
     if any(
         isinstance(resource, NamespacedResourceRef)
         and resource.namespace not in request.app.state.allowed_namespaces

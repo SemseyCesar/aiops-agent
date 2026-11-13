@@ -6,7 +6,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.agent.investigator.models import InvestigationLimits
+from app.services.investigation import InvestigationLimits
 
 
 class ConfigModel(BaseModel):
@@ -36,11 +36,13 @@ class ServerSettings(ConfigModel):
     server_header: bool = True
     date_header: bool = True
 
+class InvestigationSettings(InvestigationLimits):
+    pass
 
 class InvestigatorSettings(ConfigModel):
     model_name: str | None = Field(default=None, min_length=1)
     mcp_server_url: str | None = Field(default=None, min_length=1)
-    limits: InvestigationLimits = Field(default_factory=InvestigationLimits)
+    limits: InvestigationSettings = Field(default_factory=InvestigationLimits)
 
 
 class Settings(ConfigModel):

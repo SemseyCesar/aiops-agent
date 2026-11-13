@@ -1,10 +1,11 @@
-from typing import Any, Literal, TypedDict
+from typing import Literal, TypedDict
 
 from langgraph.graph import MessagesState
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from app.models.base import StrictModel
-from app.models.incident import Incident
+
+MIN_MODEL_CALLS = 2
 
 
 class Evidence(StrictModel):
@@ -22,31 +23,12 @@ class Diagnosis(StrictModel):
     recommendations: list[str] = Field(default_factory=list, max_length=20)
 
 
-class InvestigationOutcome(StrictModel):
-    status: Literal["completed", "limited", "timed_out", "failed"]
-    message: str | None = None
-
-
-class InvestigationResult(StrictModel):
-    incident: Incident
-    diagnosis: Diagnosis
-    tool_calls: int
-    model_calls: int
-    outcome: InvestigationOutcome
-    trace: list[dict[str, Any]] | None = Field(default=None, exclude_if=lambda trace: trace is None)
-
-
-class InvestigationLimits(StrictModel):
-    max_model_calls: int = Field(default=6, ge=1, le=30)
-    timeout_seconds: float = Field(default=60, gt=0, le=300)
-
 class Counts(TypedDict):
     tool: int
     model: int
 
-class AgentInvestigatorState(MessagesState):
-    incident: Incident
-    diagnosis: Diagnosis | None 
+class AgentInvestigatorState[TIncident: BaseModel](MessagesState):
+    incident: TIncident
+    diagnosis: Diagnosis | None
     counts: Counts
-    outcome: InvestigationOutcome
     seen: set[str]

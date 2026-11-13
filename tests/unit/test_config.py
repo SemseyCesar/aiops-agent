@@ -39,6 +39,7 @@ def test_nested_yaml_configuration(tmp_path):
     "app: {name: ''}",
     "server: {port: 70000}",
     "investigator: {limits: {max_model_calls: 0}}",
+    "investigator: {limits: {max_model_calls: 1}}",
     "server: {prot: 8000}",
     "unknown: true",
     "- not-a-mapping",

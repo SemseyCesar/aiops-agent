@@ -4,16 +4,11 @@ import httpx
 import pytest
 from langchain_core.messages import AIMessage, ToolMessage
 
-from app.agent.investigator.errors import InvestigationTimedOut
-from app.agent.investigator.models import (
-    Diagnosis,
-    Evidence,
-    InvestigationOutcome,
-    InvestigationResult,
-)
-from app.agent.investigator.runner import Investigator
+from app.agent.investigator.models import Diagnosis, Evidence
 from app.api.api import create_api
 from app.models.incident import Incident
+from app.models.investigation import InvestigationResult
+from app.services.investigation import GraphInvestigation, InvestigationTimedOut
 
 INCIDENT_PAYLOAD = {
     "summary": "Repeated restarts",
@@ -50,7 +45,6 @@ def result() -> InvestigationResult:
         diagnosis=DIAGNOSIS,
         tool_calls=1,
         model_calls=2,
-        outcome=InvestigationOutcome(status="completed"),
     )
 
 
@@ -67,14 +61,14 @@ async def test_api_returns_structured_investigation_result():
         return {**state, "diagnosis": DIAGNOSIS, "counts": {"tool": 1, "model": 2}}
 
     graph = Mock(ainvoke=AsyncMock(side_effect=complete))
-    api = create_api(Investigator(graph), allowed_namespaces={"aiops-lab", "frontend"})
+    api = create_api(GraphInvestigation(graph), allowed_namespaces={"aiops-lab", "frontend"})
     response = await post_incident(api)
 
     assert response.status_code == 200
     body = response.json()
     assert body["incident"] == INCIDENT.model_dump(mode="json")
     assert body["incident"]["affected_resources"][0]["scope"] == "namespaced"
-    assert body["outcome"]["status"] == "completed"
+    assert "outcome" not in body
     assert body["diagnosis"]["probable_cause"] == DIAGNOSIS.probable_cause
     assert body["tool_calls"] == 1
     assert body["model_calls"] == 2
@@ -117,7 +111,8 @@ async def test_api_returns_tool_trace_only_when_requested():
             "counts": {"tool": 2, "model": 2},
         }
 
-    api = create_api(Investigator(Mock(ainvoke=complete), {"aiops-lab"}))
+    graph = Mock(ainvoke=complete)
+    api = create_api(GraphInvestigation(graph), allowed_namespaces={"aiops-lab", "frontend"})
 
     baseline = await post_incident(api)
     assert baseline.status_code == 200

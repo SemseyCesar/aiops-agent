@@ -1,16 +1,15 @@
+import json
 from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import tool
+from pydantic import BaseModel
 
 from app.agent.investigator.errors import InvalidAgentOutput
-from app.agent.investigator.graph import build_investigation_graph, get_tools
-from app.agent.investigator.models import (
-    Diagnosis,
-    Evidence,
-    InvestigationOutcome,
-)
+from app.agent.investigator.graph import AgentInvestigatorGraph, get_tools
+from app.agent.investigator.models import Diagnosis, Evidence
+from app.agent.investigator.prompts import DIAGNOSE_SYSTEM_PROMPT
 from app.models.incident import Incident
 
 INCIDENT = Incident(
@@ -26,7 +25,6 @@ def initial_state():
         "incident": INCIDENT,
         "messages": [],
         "counts": {"model": 0, "tool": 0},
-        "outcome": InvestigationOutcome(status="completed"),
         "diagnosis": None,
         "seen": set(),
     }
@@ -56,7 +54,9 @@ def make_investigator_model(*, model_responses):
     return investigator_model
 
 
-def make_diagnosis_model(*, diagnosis_result=valid_diagnosis()):
+def make_diagnosis_model(*, diagnosis_result=None):
+    if diagnosis_result is None:
+        diagnosis_result = valid_diagnosis()
     diagnosis_model = Mock()
     diagnosis_model.with_structured_output.return_value = diagnosis_model
     diagnosis_model.ainvoke = AsyncMock(
@@ -81,23 +81,24 @@ async def test_investigate_executes_selected_tool_and_returns_structured_diagnos
     first_response = AIMessage(
         content="",
         tool_calls=[
-            {"name": "read_pod", "args": {"pod": "web-123"}, "id": "call-1", "type": "tool_call"}
+            {"name": "read_pod", "args": {"pod": "web-123"}, "id": "call-1", "type": "tool_call"},
+            {"name": "read_pod", "args": {"pod": "web-456"}, "id": "call-2", "type": "tool_call"},
         ],
     )
     final_response = AIMessage(content="The pod recovered after restarting.")
     investigator_model = make_investigator_model(model_responses=[first_response, final_response])
     diagnosis_model = make_diagnosis_model()
-    graph = build_investigation_graph(
+    graph = AgentInvestigatorGraph[Incident](
         investigator_model=investigator_model,
         diagnosis_model=diagnosis_model,
         tools=[read_pod],
         max_model_calls=3,
-    )
+    ).build()
 
     state = await graph.ainvoke(initial_state())
 
-    assert calls == ["web-123"]
-    assert state["counts"]["model"] == 3  # two investigation calls plus diagnosis
+    assert sorted(calls) == ["web-123", "web-456"]
+    assert state["counts"] == {"model": 3, "tool": 2}
     assert isinstance(state["diagnosis"], Diagnosis)
     assert state["diagnosis"].probable_cause.startswith("The pod is restarting")  # ?
     assert any(
@@ -113,7 +114,43 @@ async def test_investigate_executes_selected_tool_and_returns_structured_diagnos
 
 
 @pytest.mark.asyncio
-async def test_model_call_limit_routes_to_diagnosis_before_running_tool():
+async def test_graph_accepts_an_alternate_incident_with_the_agent_diagnosis_schema():
+    class Alert(BaseModel):
+        summary: str
+
+    alert = Alert(summary="Restart")
+    diagnosis = valid_diagnosis()
+    investigator_model = make_investigator_model(model_responses=[AIMessage(content="Done")])
+    diagnosis_model = make_diagnosis_model(diagnosis_result=diagnosis.model_dump())
+    graph = AgentInvestigatorGraph[Alert](
+        investigator_model=investigator_model,
+        diagnosis_model=diagnosis_model,
+        tools=[],
+    ).build()
+
+    state = await graph.ainvoke({**initial_state(), "incident": alert})
+
+    assert state["incident"] == alert
+    assert state["diagnosis"] == diagnosis
+    diagnosis_model.with_structured_output.assert_called_once_with(Diagnosis, include_raw=True)
+    diagnosis_request = diagnosis_model.ainvoke.await_args.args[0]
+    assert diagnosis_request[0] == ("system", DIAGNOSE_SYSTEM_PROMPT)
+    assert json.loads(diagnosis_request[1][1])["incident"] == alert.model_dump(mode="json")
+
+
+@pytest.mark.parametrize("max_model_calls", [0, 1])
+def test_graph_rejects_a_budget_below_two_model_calls(max_model_calls):
+    with pytest.raises(ValueError, match="max_model_calls must be at least 2"):
+        AgentInvestigatorGraph[Incident](
+            investigator_model=Mock(),
+            diagnosis_model=Mock(),
+            tools=[],
+            max_model_calls=max_model_calls,
+        )
+
+
+@pytest.mark.asyncio
+async def test_model_call_limit_reserves_a_call_for_diagnosis():
     tool_calls = []
 
     @tool
@@ -130,17 +167,18 @@ async def test_model_call_limit_routes_to_diagnosis_before_running_tool():
     )
     investigator_model = make_investigator_model(model_responses=[response])
     diagnosis_model = make_diagnosis_model()
-    graph = build_investigation_graph(
+    graph = AgentInvestigatorGraph[Incident](
         investigator_model=investigator_model,
         diagnosis_model=diagnosis_model,
         tools=[read_pod],
-        max_model_calls=1,
-    )
+        max_model_calls=2,
+    ).build()
 
     state = await graph.ainvoke(initial_state())
 
     assert tool_calls == []
-    assert state["counts"]["model"] == 2  # one investigation call plus the diagnosis call
+    assert state["counts"] == {"model": 2, "tool": 0}
+    investigator_model.ainvoke.assert_awaited_once()
     assert isinstance(state["diagnosis"], Diagnosis)
     diagnosis_model.ainvoke.assert_awaited_once()
 
@@ -161,18 +199,19 @@ async def test_tool_failure_is_captured_by_tool_node_and_graph_continues():
     final_response = AIMessage(content="The pod status could not be retrieved.")
     investigator_model = make_investigator_model(model_responses=[response, final_response])
     diagnosis_model = make_diagnosis_model()
-    graph = build_investigation_graph(
+    graph = AgentInvestigatorGraph[Incident](
         investigator_model=investigator_model,
         diagnosis_model=diagnosis_model,
         tools=[read_pod],
         max_model_calls=3,
-    )
+    ).build()
 
     state = await graph.ainvoke(initial_state())
 
     tool_messages = [message for message in state["messages"] if isinstance(message, ToolMessage)]
     assert len(tool_messages) == 1
     assert "simulated tool failure" in tool_messages[0].content
+    assert state["counts"] == {"model": 3, "tool": 1}
     assert isinstance(state["diagnosis"], Diagnosis)
 
 
@@ -191,9 +230,9 @@ async def test_invalid_tool_call_response_is_rejected():
     )
     investigator_model = make_investigator_model(model_responses=[response])
     diagnosis_model = make_diagnosis_model()
-    graph = build_investigation_graph(
+    graph = AgentInvestigatorGraph[Incident](
         investigator_model=investigator_model, diagnosis_model=diagnosis_model, tools=[read_pod]
-    )
+    ).build()
 
     with pytest.raises(InvalidAgentOutput):
         await graph.ainvoke(initial_state())
@@ -217,9 +256,9 @@ async def test_diagnose_rejects_unparseable_structured_output():
             "parsing_error": ValueError("bad output"),
         }
     )
-    graph = build_investigation_graph(
+    graph = AgentInvestigatorGraph[Incident](
         investigator_model=investigator_model, diagnosis_model=diagnosis_model, tools=[read_pod]
-    )
+    ).build()
 
     with pytest.raises(InvalidAgentOutput):
         await graph.ainvoke(initial_state())
@@ -249,9 +288,9 @@ async def test_empty_evidence_still_produces_a_diagnosis_without_real_llm():
         model_responses=[AIMessage(content="No tool is needed.")]
     )
     diagnosis_model = make_diagnosis_model()
-    graph = build_investigation_graph(
+    graph = AgentInvestigatorGraph[Incident](
         investigator_model=investigator_model, diagnosis_model=diagnosis_model, tools=[]
-    )
+    ).build()
 
     state = await graph.ainvoke(initial_state())
 
@@ -299,17 +338,18 @@ async def test_repeated_tool_transitions_stop_at_model_call_limit():
     ]
     investigator_model = make_investigator_model(model_responses=responses)
     diagnosis_model = make_diagnosis_model()
-    graph = build_investigation_graph(
+    graph = AgentInvestigatorGraph[Incident](
         investigator_model=investigator_model,
         diagnosis_model=diagnosis_model,
         tools=[read_pod],
         max_model_calls=3,
-    )
+    ).build()
 
     state = await graph.ainvoke(initial_state())
 
     assert calls == ["web-123"]
     assert [m.tool_call_id for m in state["messages"] if isinstance(m, ToolMessage)] == ["call-1"]
+    assert state["counts"] == {"model": 3, "tool": 1}
     assert isinstance(state["diagnosis"], Diagnosis)
     assert investigator_model.ainvoke.await_count == 2
     diagnosis_model.ainvoke.assert_awaited_once()

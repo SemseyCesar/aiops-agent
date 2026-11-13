@@ -1,27 +1,39 @@
 import asyncio
 import logging
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Protocol
 
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
-from pydantic import ValidationError
+from langgraph.graph.state import CompiledStateGraph
+from pydantic import Field
 
+from app.agent.investigator.models import AgentInvestigatorState, Counts, MIN_MODEL_CALLS
+from app.models.base import StrictModel
 from app.models.incident import Incident
-
-from .errors import (
-    InvestigationError,
-    InvestigationFailed,
-    InvestigationTimedOut,
-)
-from .models import (
-    AgentInvestigatorState,
-    Counts,
-    InvestigationLimits,
-    InvestigationOutcome,
-    InvestigationResult,
-)
+from app.models.investigation import InvestigationResult
 
 logger = logging.getLogger(__name__)
+
+
+class InvestigationError(Exception):
+    default_message = "Investigation failed"
+
+    def __init__(self, message: str | None = None):
+        super().__init__(self.default_message if message is None else message)
+
+
+class InvestigationTimedOut(InvestigationError):
+    default_message = "Investigation or model operation timed out"
+
+
+class InvestigationFailed(InvestigationError):
+    default_message = "Investigation failed due to an internal error"
+
+
+class IInvestigationService(Protocol):
+    async def investigate(
+        self, incident: Incident, *, debug_trace: bool = False
+    ) -> InvestigationResult: ...
 
 
 def _message_history(messages: Sequence[BaseMessage]) -> list[dict[str, Any]]:
@@ -42,23 +54,28 @@ def _message_history(messages: Sequence[BaseMessage]) -> list[dict[str, Any]]:
 
 
 def state_to_result(
-    state: AgentInvestigatorState, *, debug_trace: bool = False
+    state: AgentInvestigatorState[Incident], *, debug_trace: bool = False
 ) -> InvestigationResult:
     """Convert graph state into the public result without mutating the state."""
     return InvestigationResult(
         incident=state["incident"],
-        outcome=state["outcome"],
         diagnosis=state["diagnosis"],
         tool_calls=state["counts"]["tool"],
         model_calls=state["counts"]["model"],
         trace=_message_history(state["messages"]) if debug_trace else None,
     ).model_copy(deep=True)
 
+class InvestigationLimits(StrictModel):
+    max_model_calls: int = Field(
+        default=6, ge=MIN_MODEL_CALLS, le=30, description="Includes the diagnosis call"
+    )
+    timeout_seconds: float = Field(default=60, gt=0, le=300)
 
-class Investigator:
+
+class GraphInvestigation(IInvestigationService):
     def __init__(
         self,
-        graph,
+        graph: CompiledStateGraph,
         limits: InvestigationLimits | None = None,
     ):
         self.limits = (limits or InvestigationLimits()).model_copy(deep=True)
@@ -67,12 +84,10 @@ class Investigator:
     async def investigate(
         self, incident: Incident, *, debug_trace: bool = False
     ) -> InvestigationResult:
-
-        state = AgentInvestigatorState(
+        state: AgentInvestigatorState[Incident] = AgentInvestigatorState(
             incident=incident,
             messages=[],
             counts=Counts(model=0, tool=0),
-            outcome=InvestigationOutcome(status="completed"),
             diagnosis=None,
             seen=set(),
         )
@@ -86,12 +101,6 @@ class Investigator:
         except TimeoutError as error:
             logger.error("Investigation or model operation timed out")
             raise InvestigationTimedOut() from error
-        except ValidationError as error:
-            logger.exception("Investigation result validation failed: %s", error)
-            raise InvestigationError() from error
-        except InvestigationError as error:
-            logger.warning("Investigation rejected: %s", type(error).__name__)
-            raise
         except Exception as error:
             logger.exception("Investigation failed (%s)", type(error).__name__)
             raise InvestigationFailed() from error

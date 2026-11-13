@@ -1,15 +1,15 @@
 from collections.abc import Set
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 
-from app.agent.investigator.runner import Investigator
+from app.services.investigation import IInvestigationService
 
-from .health import router as health_router
-from .incidents import router as incidents_router
+from .routes.health import router as health_router
+from .routes.incidents import router as incidents_router
 
 
 def create_api(
-    investigator: Investigator, *, allowed_namespaces: Set[str] = frozenset()
+    investigator: IInvestigationService, *, allowed_namespaces: Set[str] = frozenset()
 ) -> FastAPI:
     app = FastAPI()
     app.state.investigator = investigator
@@ -19,7 +19,3 @@ def create_api(
     app.include_router(incidents_router)
 
     return app
-
-
-def get_graph(request: Request):
-    return request.app.state.container.graph
