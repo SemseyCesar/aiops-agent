@@ -68,6 +68,7 @@ jobs:
           context: .
           target: runtime
           push: true
+          platforms: linux/amd64,linux/arm64
           tags: ${{ needs.verify.outputs.image }}
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha,scope=aiops-agent-runtime
