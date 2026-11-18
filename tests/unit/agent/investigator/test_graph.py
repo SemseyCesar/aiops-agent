@@ -7,7 +7,12 @@ from langchain_core.tools import tool
 from pydantic import BaseModel
 
 from app.agent.investigator.errors import InvalidAgentOutput
-from app.agent.investigator.graph import AgentInvestigatorGraph, get_tools
+from app.agent.investigator.graph import (
+    AgentInvestigatorGraph,
+    get_tools,
+    init_diagnosis_model,
+    init_investigation_model,
+)
 from app.agent.investigator.models import Diagnosis, Evidence
 from app.agent.investigator.prompts import DIAGNOSE_SYSTEM_PROMPT
 from app.models.incident import Incident
@@ -18,6 +23,38 @@ INCIDENT = Incident(
         {"api_version": "v1", "kind": "Pod", "name": "web-123", "namespace": "aiops-lab"},
     ],
 )
+
+
+@pytest.mark.parametrize("initializer", [init_investigation_model, init_diagnosis_model])
+@pytest.mark.parametrize("provider", ["ollama", "openai"])
+def test_model_initializers_forward_provider_and_endpoint(monkeypatch, initializer, provider):
+    factory = Mock()
+    monkeypatch.setattr("app.agent.investigator.graph.init_chat_model", factory)
+
+    result = initializer(
+        "custom-model", model_provider=provider, base_url="http://model-server:8000"
+    )
+
+    expected_options = {"model_provider": provider, "base_url": "http://model-server:8000"}
+    if initializer is init_diagnosis_model:
+        expected_options["temperature"] = 0
+        if provider == "ollama":
+            expected_options["reasoning"] = False
+    factory.assert_called_once_with("custom-model", **expected_options)
+    assert result is factory.return_value
+
+
+@pytest.mark.parametrize("initializer", [init_investigation_model, init_diagnosis_model])
+def test_model_initializers_keep_prefixed_names_and_default_endpoint(monkeypatch, initializer):
+    factory = Mock()
+    monkeypatch.setattr("app.agent.investigator.graph.init_chat_model", factory)
+
+    initializer("ollama:qwen3.5:4b")
+
+    expected_options = {"model_provider": None}
+    if initializer is init_diagnosis_model:
+        expected_options.update(temperature=0, reasoning=False)
+    factory.assert_called_once_with("ollama:qwen3.5:4b", **expected_options)
 
 
 def initial_state():

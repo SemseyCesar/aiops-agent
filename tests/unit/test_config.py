@@ -10,6 +10,9 @@ def test_defaults_need_no_external_configuration():
     assert settings.app.name == "aiops-agent"
     assert settings.logging.level == "WARNING"
     assert settings.server.port == 8000
+    assert settings.investigator.model.model_name is None
+    assert settings.investigator.model.model_provider is None
+    assert settings.investigator.model.base_url is None
 
 
 def test_nested_yaml_configuration(tmp_path):
@@ -20,6 +23,10 @@ def test_nested_yaml_configuration(tmp_path):
         "logging:\n  level: DEBUG\n"
         "server:\n  port: 9000\n"
         "investigator:\n"
+        "  model:\n"
+        "    model_name: qwen3.5:4b\n"
+        "    model_provider: ollama\n"
+        "    base_url: http://localhost:11434\n"
         "  limits:\n    max_model_calls: 3\n    timeout_seconds: 12.5\n"
     )
     settings = Settings.from_yaml(config)
@@ -31,6 +38,9 @@ def test_nested_yaml_configuration(tmp_path):
     assert settings.app.allowed_namespaces == {"sandbox", "monitoring"}
     assert settings.investigator.limits.max_model_calls == 3
     assert settings.investigator.limits.timeout_seconds == 12.5
+    assert settings.investigator.model.model_name == "qwen3.5:4b"
+    assert settings.investigator.model.model_provider == "ollama"
+    assert settings.investigator.model.base_url == "http://localhost:11434"
 
 
 @pytest.mark.parametrize("content", [
@@ -40,6 +50,10 @@ def test_nested_yaml_configuration(tmp_path):
     "server: {port: 70000}",
     "investigator: {limits: {max_model_calls: 0}}",
     "investigator: {limits: {max_model_calls: 1}}",
+    "investigator: {model: {model_name: ''}}",
+    "investigator: {model: {model_provider: ''}}",
+    "investigator: {model: {base_url: ''}}",
+    "investigator: {model: {unknown: true}}",
     "server: {prot: 8000}",
     "unknown: true",
     "- not-a-mapping",

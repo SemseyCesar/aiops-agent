@@ -17,9 +17,10 @@ class AppContainer:
 
 
 async def bootstrap(settings: Settings) -> AppContainer:
+    model_options = settings.investigator.model.model_dump()
     graph = AgentInvestigatorGraph[Incident](
-        investigator_model=init_investigation_model(settings.investigator.model_name),
-        diagnosis_model=init_diagnosis_model(settings.investigator.model_name),
+        investigator_model=init_investigation_model(**model_options),
+        diagnosis_model=init_diagnosis_model(**model_options),
         tools=await get_tools(settings.investigator.mcp_server_url),
         max_model_calls=settings.investigator.limits.max_model_calls,
     ).build()

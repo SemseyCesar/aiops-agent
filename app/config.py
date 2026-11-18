@@ -39,8 +39,14 @@ class ServerSettings(ConfigModel):
 class InvestigationSettings(InvestigationLimits):
     pass
 
-class InvestigatorSettings(ConfigModel):
+class ModelSettings(ConfigModel):
     model_name: str | None = Field(default=None, min_length=1)
+    model_provider: str | None = Field(default=None, min_length=1)
+    base_url: str | None = Field(default=None, min_length=1)
+
+
+class InvestigatorSettings(ConfigModel):
+    model: ModelSettings = Field(default_factory=ModelSettings)
     mcp_server_url: str | None = Field(default=None, min_length=1)
     limits: InvestigationSettings = Field(default_factory=InvestigationLimits)
 

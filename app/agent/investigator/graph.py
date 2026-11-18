@@ -23,14 +23,28 @@ async def get_tools(mcp_server_url: str | None) -> list[BaseTool]:
     async with MCPAdapter(mcp_server_url) as adapter:
         return await adapter.list_tools()
 
-def init_investigation_model(model_name: str):
-    return init_chat_model(model_name)
+def init_investigation_model(
+    model_name: str | None,
+    *,
+    model_provider: str | None = None,
+    base_url: str | None = None,
+):
+    options = {"base_url": base_url} if base_url is not None else {}
+    return init_chat_model(model_name, model_provider=model_provider, **options)
 
-def init_diagnosis_model(model_name: str):
+def init_diagnosis_model(
+    model_name: str | None,
+    *,
+    model_provider: str | None = None,
+    base_url: str | None = None,
+):
     diagnosis_options = {"temperature": 0}
-    if model_name is not None and model_name.startswith("ollama:"):
+    provider = model_provider or (model_name or "").partition(":")[0]
+    if provider.lower() == "ollama":
         diagnosis_options["reasoning"] = False
-    return init_chat_model(model_name, **diagnosis_options)
+    if base_url is not None:
+        diagnosis_options["base_url"] = base_url
+    return init_chat_model(model_name, model_provider=model_provider, **diagnosis_options)
 
 def normalize_tool_content(content) -> dict:
     """Preserve any tool output using Evidence.data's dict format."""
