@@ -1,5 +1,6 @@
 """Incident input shared by HTTP clients and the investigation agent."""
 
+from collections.abc import Set
 from typing import Annotated, Literal
 
 from pydantic import BeforeValidator, Field
@@ -11,6 +12,10 @@ class KubernetesResourceRef(StrictModel):
     api_version: str = Field(min_length=1)
     kind: str = Field(min_length=1)
     name: str = Field(min_length=1)
+
+    def deduplication_key(self) -> tuple[str, str, str, str | None]:
+        """Identify a resource, including its namespace when it has one."""
+        return self.api_version, self.kind, self.name, getattr(self, "namespace", None)
 
 
 class NamespacedResourceRef(KubernetesResourceRef):
@@ -38,3 +43,11 @@ AffectedResource = Annotated[
 class Incident(StrictModel):
     summary: str = Field(min_length=1, max_length=4000)
     affected_resources: list[AffectedResource] = Field(min_length=1)
+
+    def has_disallowed_namespaces(self, allowed_namespaces: Set[str]) -> bool:
+        """Check namespaced resources against the allowlist; cluster resources are exempt."""
+        return any(
+            isinstance(resource, NamespacedResourceRef)
+            and resource.namespace not in allowed_namespaces
+            for resource in self.affected_resources
+        )
