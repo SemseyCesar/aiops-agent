@@ -15,7 +15,7 @@ from pydantic import BaseModel, ValidationError
 
 from .errors import InvalidAgentOutput
 from .models import AgentInvestigatorState, Diagnosis, MIN_MODEL_CALLS
-from .prompts import DIAGNOSE_SYSTEM_PROMPT, SYSTEM_PROMPT
+from .prompts import DIAGNOSE_SYSTEM_PROMPT, INVESTIGATION_SYSTEM_PROMPT
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +79,7 @@ class AgentInvestigatorGraph[TIncident: BaseModel]:
     async def investigate(self, state: AgentInvestigatorState[TIncident]):
         response = await self.investigator.ainvoke(
             [
-                ("system", SYSTEM_PROMPT),
+                ("system", INVESTIGATION_SYSTEM_PROMPT),
                 ("system", f"Incident: {state['incident']}"),
                 *state["messages"],
             ]
