@@ -53,7 +53,11 @@ def notification_to_incident(notification: AlertmanagerNotification) -> Incident
         logger.info("Skipping Alertmanager investigation: no firing alerts")
         return None
 
-    summary = _summary(firing)
     affected_resources = _affected_resources(firing)
+    if not affected_resources:
+        logger.info("Skipping Alertmanager investigation: no identifiable affected resources")
+        return None
+    
+    summary = _summary(firing)
 
     return Incident(summary=summary, affected_resources=affected_resources)

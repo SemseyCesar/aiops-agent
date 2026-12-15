@@ -68,9 +68,16 @@ async def test_firing_alert_starts_investigation_and_returns_result():
 
 
 @pytest.mark.asyncio
-async def test_resolved_alert_does_not_start_investigation():
+@pytest.mark.parametrize(
+    "alert",
+    [
+        pytest.param({**ALERT, "status": "resolved"}, id="resolved"),
+        pytest.param({**ALERT, "labels": {"alertname": "HighLoad"}}, id="no-affected-resources"),
+    ],
+)
+async def test_notification_without_investigable_alerts_returns_no_investigation_response(alert):
     investigator = Mock(investigate=AsyncMock())
-    payload = {**NOTIFICATION, "status": "resolved", "alerts": [{**ALERT, "status": "resolved"}]}
+    payload = {**NOTIFICATION, "status": alert["status"], "alerts": [alert]}
 
     response = await post_notification(investigator, payload)
 
