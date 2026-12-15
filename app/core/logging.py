@@ -25,6 +25,17 @@ def redact(text: str) -> str:
     return _URL_PASSWORD.sub(r"\1[REDACTED]\2", text)
 
 
+def _strip_access_query_string(record: logging.LogRecord) -> bool:
+    # Uvicorn passes (client, method, request target, HTTP version, status).
+    args = record.args
+    if isinstance(args, tuple) and len(args) == 5:
+        client, method, target, version, status = args
+        if isinstance(target, str):
+            path = target.partition("?")[0]
+            record.args = (client, method, path, version, status)
+    return True
+
+
 class JsonFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         payload = {
@@ -51,5 +62,4 @@ def configure_logging(level: str) -> None:
         logger = logging.getLogger(name)
         logger.handlers.clear()
         logger.propagate = True
-    # Access logs contain raw URLs, which can carry credentials in query strings.
-    logging.getLogger("uvicorn.access").disabled = True
+    logging.getLogger("uvicorn.access").addFilter(_strip_access_query_string)

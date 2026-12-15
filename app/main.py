@@ -25,6 +25,7 @@ async def main(config_path: str = "config.yaml") -> None:
             app,
             host=settings.server.host,
             port=settings.server.port,
+            log_config=None,
             log_level=settings.logging.level.lower(),
             access_log=settings.server.access_log,
             proxy_headers=settings.server.proxy_headers,

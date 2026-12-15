@@ -3,6 +3,7 @@ import logging
 import sys
 
 import pytest
+import uvicorn
 
 from app.core.logging import JsonFormatter, configure_logging
 
@@ -41,29 +42,39 @@ def test_exception_text_is_not_logged():
     assert "sensitive" not in json.dumps(payload)
 
 
-def test_configuration_is_idempotent_and_routes_server_logs(capsys):
+@pytest.mark.parametrize("access_log", [True, False])
+def test_configuration_is_idempotent_and_routes_server_logs(capsys, access_log):
     root = logging.getLogger()
     old_handlers, old_level = root.handlers[:], root.level
     server_names = ("uvicorn", "uvicorn.error", "uvicorn.access")
     server_state = {
         name: (
             logging.getLogger(name).handlers[:],
+            logging.getLogger(name).filters[:],
             logging.getLogger(name).propagate,
-            logging.getLogger(name).disabled,
         )
         for name in server_names
     }
     try:
         configure_logging("INFO")
         configure_logging("INFO")
+        uvicorn.Config("example:app", log_config=None, access_log=access_log)
         logging.getLogger("uvicorn.error").warning("token=%s", "hunter2")
-        lines = capsys.readouterr().out.splitlines()
-        assert len(lines) == 1
-        assert json.loads(lines[0])["message"] == "token=[REDACTED]"
-        assert logging.getLogger("uvicorn.access").disabled
+        access = logging.getLogger("uvicorn.access")
+        for target in ("/incidents?ref=private&flag=1", "/other%3Fpath?x=1", "/health"):
+            access.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:4500", "GET", target, "1.1", 200)
+
+        records = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+        assert records[0]["logger"] == "uvicorn.error"
+        assert records[0]["message"] == "token=[REDACTED]"
+        expected_paths = ["/incidents", "/other%3Fpath", "/health"] if access_log else []
+        assert [(record["logger"], record["message"]) for record in records[1:]] == [
+            ("uvicorn.access", f'127.0.0.1:4500 - "GET {path} HTTP/1.1" 200')
+            for path in expected_paths
+        ]
     finally:
         root.handlers = old_handlers
         root.setLevel(old_level)
-        for name, (handlers, propagate, disabled) in server_state.items():
+        for name, (handlers, filters, propagate) in server_state.items():
             logger = logging.getLogger(name)
-            logger.handlers, logger.propagate, logger.disabled = handlers, propagate, disabled
+            logger.handlers, logger.filters, logger.propagate = handlers, filters, propagate
