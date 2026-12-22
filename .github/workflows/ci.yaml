@@ -29,8 +29,6 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Create default build config
-        run: printf '{}\n' > config.yaml
       - uses: docker/setup-buildx-action@v4
       - name: Build runtime image
         uses: docker/build-push-action@v7

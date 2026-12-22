@@ -19,3 +19,4 @@ build/
 .vscode/*
 !.vscode/launch.json
 config.yaml
+/compose.override.yaml

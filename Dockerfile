@@ -18,10 +18,9 @@ WORKDIR /app
 RUN groupadd --gid 10001 aiops && useradd --uid 10001 --gid aiops --no-create-home aiops
 COPY --from=builder-dev /app/.venv /app/.venv
 COPY app ./app
-COPY config.yaml ./config.yaml
 USER 10001:10001
-EXPOSE 8000 5678
-CMD ["watchfiles", "python -m debugpy --listen 0.0.0.0:5678 --wait-for-client -m app.main"]
+EXPOSE 8000
+CMD ["watchfiles", "python -m app.main"]
 
 FROM python:3.12-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH="/app/.venv/bin:$PATH"
@@ -29,7 +28,6 @@ WORKDIR /app
 RUN groupadd --gid 10001 aiops && useradd --uid 10001 --gid aiops --no-create-home aiops
 COPY --from=builder-runtime /app/.venv /app/.venv
 COPY app ./app
-COPY config.yaml ./config.yaml
 USER 10001:10001
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \

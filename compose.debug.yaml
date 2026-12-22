@@ -1,0 +1,7 @@
+# Run with: docker compose -f docker-compose.yml -f compose.debug.yaml up
+# If using a local compose.override.yaml, add it with -f before this file.
+services:
+  app:
+    command: ["watchfiles", "python -m debugpy --listen 0.0.0.0:5678 --wait-for-client -m app.main"]
+    ports:
+      - "127.0.0.1:5678:5678"
